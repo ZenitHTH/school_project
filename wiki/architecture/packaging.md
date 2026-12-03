@@ -19,7 +19,7 @@ Each app has a unified cross-platform spec file:
 1. **Common QML library**: `('../apps/common_qml/*.qml', 'apps/common_qml')`, `('../apps/common_qml/*.js', 'apps/common_qml')`, and `('../apps/common_qml/qmldir', 'apps/common_qml')`.
 2. **Built-in Fonts**: `('../apps/common_qml/fonts/*', 'apps/common_qml/fonts')` ensuring Thai and system fonts (Noto Sans Thai, TH Sarabun New, Tahoma, Sukhumvit Set) work out-of-the-box on clean client machines without OS font installation.
 3. **Application Icons**: `('../assets/icons/*.png', 'assets/icons')`, plus platform-native executable/bundle icons (`EXE(..., icon=...)` `.ico`/`.png` and `BUNDLE(..., icon=...)` `.icns`) generated from `assets/icons/{boothapp,librarianmanagement,studentmanagement}.svg` and applied at runtime via `core/shared/mock_qt.py` (`apply_app_icon()`).
-4. **Local views & dialogs**: E.g. `('../apps/student_management_app/qml/views/*.qml', 'apps/student_management_app/qml/views')`.
+4. **Local components, views & dialogs**: E.g. `('../apps/librarian_management_app/qml/components/*.qml', 'apps/librarian_management_app/qml/components')`, `('../apps/*/qml/views/*.qml', ...)`, and `dialogs/*.qml` (regression-guarded by `tests/test_spec_exclusions.py::test_pyinstaller_specs_bundle_all_qml_assets`).
 5. **Database migrations**: `('../data/migrations/*.sql', 'data/migrations')`.
 6. **PyThaiNLP Corpus Data (`librarian_management.spec` only)**: `collect_all('pythainlp')` bundles `pythainlp` corpus/dictionary files so Thai `newmm` word-boundary wrapping works in frozen barcode label exports.
 

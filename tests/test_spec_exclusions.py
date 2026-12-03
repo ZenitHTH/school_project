@@ -173,3 +173,46 @@ def test_package_scripts_and_release_checksum_integrity():
     assert "sha256sum * > SHA256SUMS.txt" not in rel_yml
     assert "sha256sum * > ../SHA256SUMS.txt" in rel_yml
 
+
+def _extract_spec_datas_globs(spec_path: str) -> list[str]:
+    import ast
+
+    with open(spec_path, "r", encoding="utf-8") as f:
+        tree = ast.parse(f.read(), filename=spec_path)
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "datas" for t in node.targets
+        ):
+            list_node = node.value.left if isinstance(node.value, ast.BinOp) else node.value
+            if isinstance(list_node, ast.List):
+                return [
+                    elt.elts[0].value
+                    for elt in list_node.elts
+                    if isinstance(elt, ast.Tuple)
+                    and len(elt.elts) == 2
+                    and isinstance(elt.elts[0], ast.Constant)
+                    and isinstance(elt.elts[0].value, str)
+                ]
+    raise AssertionError(f"Could not extract datas list from {spec_path}")
+
+
+def test_pyinstaller_specs_bundle_all_qml_assets():
+    import fnmatch
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    specs = {
+        "packaging/librarian_management.spec": "apps/librarian_management_app/qml",
+        "packaging/student_management.spec": "apps/student_management_app/qml",
+        "packaging/booth_app.spec": "apps/booth_app/qml",
+    }
+    for spec_rel, app_qml_rel in specs.items():
+        patterns = [p.removeprefix("../") for p in _extract_spec_datas_globs(str(repo_root / spec_rel))]
+        for root_dir in (repo_root / app_qml_rel, repo_root / "apps/common_qml"):
+            for asset in root_dir.rglob("*"):
+                if asset.is_file() and (asset.suffix in {".qml", ".js"} or asset.name == "qmldir"):
+                    rel = asset.relative_to(repo_root).as_posix()
+                    assert any(fnmatch.fnmatch(rel, pat) for pat in patterns), (
+                        f"{spec_rel} datas misses {rel}"
+                    )
+

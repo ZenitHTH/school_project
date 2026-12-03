@@ -611,3 +611,8 @@ All architectural updates, refactorings, and knowledge ingestions are tracked he
 
 ## [2026-12-03] ci(release) | Release v1.3.3
 - Bumped version `1.3.2 -> 1.3.3` via `scripts/bump_version.py 1.3.3` (`VERSION` and `packaging/installers/windows/installer.iss`), verified full suite (`580 passed in 74.82s`), committed on `dev`, pushed `dev`, and merged into `main` to trigger `.github/workflows/release.yml` for `v1.3.3`.
+
+## [2026-12-03] fix(packaging) | Bundle Librarian QML `components/` in PyInstaller Spec
+- Diagnosed Linux v1.3.3 `app.log` launch failure (`Main.qml:6:1: "components": no such directory`) captured by the new `smte.qt` / `smte.librarian` crash hooks.
+- Added `('../apps/librarian_management_app/qml/components/*.qml', 'apps/librarian_management_app/qml/components')` to `packaging/librarian_management.spec` and added `test_pyinstaller_specs_bundle_all_qml_assets()` in `tests/test_spec_exclusions.py` verifying every `.qml`/`.js`/`qmldir` file across all 3 apps matches its spec's `datas` globs.
+- Updated `wiki/architecture/packaging.md` and `wiki/log.md`.
