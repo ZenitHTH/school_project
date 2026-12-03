@@ -66,9 +66,13 @@ apps/librarian_management_app/
 - Automatically excludes retired and disposed copies (`status NOT IN ('retired', 'disposed')`).
 - Exported A4 PDF sheets automatically render each book's title above its barcode (resolved by `LibrarianAdminAdapter._attach_book_titles`, 1–4 line Thai `newmm` / ASCII word-wrapping, fixed barcode size).
 
-### 2.5 Student Snapshot Sync (`StudentSyncView.qml`)
-- Imports `snapshot.sqlite` exported from the Student Management App.
-- Computes additions, promotions, and status changes, displaying a preview before applying updates to `library.sqlite`.
+### 2.5 Unified Student Sync (`StudentSyncView.qml` & `LibrarianAdminAdapter`)
+- **Supported Sources**: Accepts school Excel rosters (`.xlsx`), `snapshot.sqlite`, and `db_transfer` SQLite bundles (`.sqlite` / `.db`) via `FileDialog` (`syncFileDialog`) or `snapshotPathInput`. Legacy `.xls` files, symlinks, and the active application database path are rejected.
+- **Missing-Student Policy (`missingPolicyCombo`)**: Lets the librarian choose between `"mark_transferred_out"` (`ย้ายออกอัตโนมัติ (แนะนำ)`) and `"keep"` (`คงสถานะเดิม`). Changing `snapshotPathInput.text` or `missingPolicyCombo` immediately calls `clearPreview()` and disables `applySyncBtn` until a fresh preview succeeds.
+- **Diff Preview & Filter Chips**: `previewStudentSync(file_path, missing_policy)` populates `allDiffItems` and filter buttons (`filterAllBtn`, `filterStatusBtn`, `filterUpdatedBtn`, `filterNewBtn`, `filterMissingBtn`) with category counts (`countAll`, `countStatus`, `countUpdated`, `countNew`, `countMissing`), renders CE `detected_year` as Buddhist Era in `diffSummaryText`, and displays source anomaly warnings (`⚠️ คำเตือนไฟล์ต้นฉบับ`) or replace-blocker messages in `ActionFeedbackBanner` (`syncStatusBanner`).
+- **Apply & 10-File Rotating Backup**: `applyStudentSync(file_path, mode, missing_policy, actor)` creates a rotating SQLite backup (`max_backups=10`) via `core.student.services.student_sync_service`, applies updates atomically, marks `first_launch_done`, and reports the resulting `backup_path` and warnings in `syncStatusBanner`.
+- **Backward Compatibility**: `LibrarianAdminAdapter` retains `previewSync(snapshot_path)` and `applySync(snapshot_path)` for `.sqlite`/`.db` snapshots (`mode="merge"`, `missing_policy="keep"`).
+- **Responsive QML Layout**: Uses dynamic `implicitHeight` on control containers and `diffDetailsList` delegates, `Typography.applyToItem(this)` plus `uiScale` scaling on delegates, and explicit left-aligned vertically centered text.
 
 ### 2.6 System Settings & Sidebar Navigation (`Main.qml` & `SettingsView.qml`)
 - Left sidebar navigation uses dynamic `implicitHeight: Math.max(38, Math.round(navText.implicitHeight + 18))` and `Layout.preferredHeight` on `NavBtn` to ensure active highlight pills cleanly encase text labels across all system font sizes and UI scaling factors.
