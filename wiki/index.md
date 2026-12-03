@@ -24,14 +24,14 @@ This wiki synthesizes all architecture, database schemas, core business logic, U
 - [[wiki/services/student-service|Student & Enrollment Services]] — Status transition state machines, class promotions, ID renumbering with cascade.
 - [[wiki/services/library-services|Catalog, Loans & Fines Services]] — CirculationDesk rules, barcode auto-incrementation, fine calculations, and loan policies.
 - [[wiki/services/excel-diff-importer|Excel Diff Roster Importer]] — Fast read-only streaming parser, categorization diffs, and non-destructive yearly promotion application.
-- [[wiki/services/sync-service|Air-Gapped Sync & Snapshot Export]] — Snapshot generation, hash verification, diff computation, and merge conflicts.
+- [[wiki/services/sync-service|Air-Gapped Sync, Unified Student Sync & Snapshot Export]] — Unified `.xlsx` / `snapshot.sqlite` / `db_transfer` sync, 10-file rotating backups, hash verification, and diff preview/apply.
 
 ---
 
 ## 🖥️ Applications & QML UI Layer
 - [[wiki/apps/common-qml|Common QML Components Library]] — Shared components: `StyledSearchField`, `StyledTextInput`, `StyledButton`, `StyledComboBox`, `StyledDialog`, `PaginationBar`, `AuditLogView`, `SystemLogPanel`, `ActionFeedbackBanner`, `FirstLaunchDialog`, `SettingsView` (+ `SettingsLanServerCard`, `SettingsLanClientCard`), `Theme.js`, `Typography.js`, and `BundledFonts`.
 - [[wiki/apps/student-management-app|Student Management App]] — Modular views (`StudentSearchView`, `StudentDetailView`, `ExcelImportView`), action dialogs, `SettingsView`, and admin adapter.
-- [[wiki/apps/librarian-management-app|Librarian Management App]] — Modular catalog, circulation desk, plain-paper barcode PDF generator with Thai/ASCII titles, `BoothLanServer`/`LanServiceManager` host, and live `SettingsView` LAN config.
+- [[wiki/apps/librarian-management-app|Librarian Management App]] — Collapsible/resizable dropdown sidebar (`SidebarNav`), wrapped `CirculationAndStatusView`, focused setting pages, barcode PDF generator, `StudentSyncView` export/import/sync, `BoothLanServer`/`LanServiceManager`, and live `SettingsView` LAN config.
 - [[wiki/apps/booth-app|Self-Service Kiosk Booth App]] — Thin LAN client (`BoothLanClient` + UDP auto-discovery/reconnect) with touch-friendly scanner UI, `LanSettingsDialog`, and `SettingsView` Connect & Switch Server page.
 
 ---

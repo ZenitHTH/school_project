@@ -607,4 +607,4 @@ All architectural updates, refactorings, and knowledge ingestions are tracked he
 
 ## [2026-12-03] docs | LLM Wiki Consolidation for Logging, Diagnostics & Crash Guards
 - Added `wiki/architecture/logging-and-diagnostics.md` consolidating per-app OS log directories, `app.log`/`crash.log` lifecycle, `sys/threading.excepthook`, `faulthandler`, `qInstallMessageHandler`/`QQmlEngine.warnings`, `SettingsAdapterMixin` slots, and `SystemLogPanel`/`SettingsView` UI controls.
-- Updated `wiki/index.md`, `wiki/architecture/overview.md`, `wiki/services/library-services.md`, `wiki/services/student-service.md`, and `wiki/log.md` to index `logging-and-diagnostics.md`, `SystemLogPanel`, and `@catch_result`/`@safe_slot_*` crash-boundary invariants.
+- Updated `wiki/index.md`, `wiki/architecture/overview.md`, `wiki/services/library-services.md`, `wiki/services/student-service.md`, and `wiki/log.md` to index `logging-and-diagnostics.md`, `SystemLogPanel`, `@catch_result`/`@safe_slot_*` crash-boundary invariants, plus the collapsible/resizable sidebar and unified Student Sync in `wiki/index.md`.
