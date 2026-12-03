@@ -10,6 +10,7 @@ Rectangle {
 
     property alias fineList: fineList
     property alias fineModel: fineModel
+    property bool showHeader: true
 
     signal loadFinesRequested()
 
@@ -19,6 +20,7 @@ Rectangle {
         spacing: 16
 
         Text {
+            visible: root.showHeader
             text: "ค่าปรับค้างชำระและการบันทึกการชำระ"
             font.bold: true
             font.pixelSize: 22

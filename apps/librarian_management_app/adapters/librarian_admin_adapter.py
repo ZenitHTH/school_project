@@ -28,6 +28,7 @@ from core.student.services.student_service import StudentService
 from core.student.services.student_sync_service import apply_student_sync, preview_student_sync
 from data.repositories import book_repo, log_repo
 from data.sync.apply import apply_sync
+from data.sync.export import export_snapshot
 
 
 class _IsbnWorkerSignals(QObject):
@@ -820,6 +821,19 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             "data": _sanitize_for_qml(res.data) if res.ok else None,
         }
         return json.dumps(payload)
+
+    @Slot(str, result=str)
+    def exportStudentSnapshot(self, output_path: str) -> str:
+        """Export current student snapshot to a .sqlite or .db file."""
+        normalized, real_path, err = _validate_output_path(output_path, (".sqlite", ".db"), self.conn)
+        if err or not real_path or not normalized:
+            return json.dumps({"ok": False, "error": err or "Invalid export path.", "data": None})
+        res = export_snapshot(self.conn, real_path, actor="LIBRARIAN")
+        if res.ok and isinstance(res.data, dict):
+            data = dict(res.data)
+            data["output_path"] = normalized
+            return json.dumps({"ok": True, "error": None, "data": _sanitize_for_qml(data)})
+        return self._serialize_transfer_result(res)
 
     @Slot(str, str, bool, result=str)
     def exportBooksDatabase(

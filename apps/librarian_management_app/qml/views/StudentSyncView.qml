@@ -25,6 +25,8 @@ Rectangle {
     property alias filterUpdatedBtn: filterUpdatedBtn
     property alias filterNewBtn: filterNewBtn
     property alias filterMissingBtn: filterMissingBtn
+    property alias btnExportStudentSnapshot: btnExportStudentSnapshot
+    property alias exportStudentDialog: exportStudentDialog
 
     readonly property string selectedMissingPolicy: missingPolicyCombo.currentValue || "mark_transferred_out"
     readonly property real uiScale: (typeof window !== "undefined" && window && window.fontScale) ? window.fontScale : 1.0
@@ -40,6 +42,7 @@ Rectangle {
 
     signal previewDiffRequested()
     signal applySyncRequested()
+    signal exportStudentSnapshotRequested(string path)
 
     Component.onCompleted: _initialized = true
 
@@ -227,6 +230,28 @@ Rectangle {
         }
     }
 
+    function setExportStudentResult(res) {
+        if (res && res.ok) {
+            var d = res.data || {}
+            var outPath = d.output_path || ""
+            var cnt = d.student_count !== undefined ? (" (" + d.student_count + " คน)") : ""
+            syncStatusBanner.isError = false
+            syncStatusBanner.text = "✓ ส่งออกฐานข้อมูลนักเรียนสำเร็จ" + cnt + (outPath ? (": " + outPath) : "")
+        } else {
+            syncStatusBanner.isError = true
+            syncStatusBanner.text = "✗ " + ((res && res.error) ? res.error : "ส่งออกฐานข้อมูลนักเรียนไม่สำเร็จ")
+        }
+    }
+
+    FileDialog {
+        id: exportStudentDialog
+        objectName: "exportStudentDialog"
+        title: "บันทึกไฟล์ส่งออกข้อมูลนักเรียน (.sqlite)"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["SQLite Snapshot (*.sqlite *.db)", "All files (*)"]
+        onAccepted: root.exportStudentSnapshotRequested(selectedFile.toString())
+    }
+
     FileDialog {
         id: syncFileDialog
         objectName: "syncFileDialog"
@@ -249,7 +274,7 @@ Rectangle {
         spacing: 14
 
         Text {
-            text: "Sync ข้อมูลนักเรียน (Excel / Snapshot)"
+            text: "ส่งออก / นำเข้า / Sync ข้อมูลนักเรียน (Excel / Snapshot)"
             font.bold: true
             font.pixelSize: 22
             color: Theme.textStrong
@@ -258,7 +283,7 @@ Rectangle {
         }
 
         Text {
-            text: "อัปเดตข้อมูลนักเรียนในห้องสมุดให้ตรงกับไฟล์ Excel (.xlsx) หรือ Snapshot (.sqlite) พร้อมสำรองฐานข้อมูลอัตโนมัติ (เก็บ 10 ไฟล์ล่าสุด)"
+            text: "อัปเดตหรือส่งออกข้อมูลนักเรียนในห้องสมุด (.xlsx / .sqlite) พร้อมสำรองฐานข้อมูลอัตโนมัติ (เก็บ 10 ไฟล์ล่าสุด)"
             font.pixelSize: 13
             color: Theme.textMuted
             Layout.fillWidth: true
@@ -348,6 +373,14 @@ Rectangle {
                         text: "ยืนยันนำเข้าข้อมูล (Apply Sync)"
                         enabled: false
                         onClicked: root.applySyncRequested()
+                    }
+
+                    StyledButton {
+                        id: btnExportStudentSnapshot
+                        objectName: "btnExportStudentSnapshot"
+                        variant: StyledButton.Neutral
+                        text: "📤 ส่งออก Snapshot (.sqlite)"
+                        onClicked: exportStudentDialog.open()
                     }
                 }
             }

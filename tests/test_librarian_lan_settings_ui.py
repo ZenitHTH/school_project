@@ -157,7 +157,7 @@ def test_librarian_qml_lan_settings_live_flow(qapp, tmp_path):
         engine.load(os.path.abspath("apps/librarian_management_app/qml/Main.qml"))
         _flush(qapp)
         win = engine.rootObjects()[0]
-        win.findChild(QObject, "navBtnSettings").clicked.emit()
+        win.findChild(QObject, "navBtnLanSettings").clicked.emit()
         _flush(qapp)
 
         card = win.findChild(QObject, "lanServerCard")

@@ -3,6 +3,7 @@ import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import QtQuick.Dialogs
 import "../../common_qml"
+import "components"
 import "views"
 import "dialogs"
 
@@ -50,16 +51,16 @@ ApplicationWindow {
     property alias btnOpenPrintPage: catalogView.btnOpenPrintPage
     property alias chulabookResultsModel: catalogView.chulabookResultsModel
 
-    property alias studentLookupInput: deskView.studentLookupInput
-    property alias btnLookupStudent: deskView.btnLookupStudent
-    property alias checkoutStudentName: deskView.checkoutStudentName
-    property alias barcodeInput: deskView.barcodeInput
-    property alias btnCheckout: deskView.btnCheckout
-    property alias btnReturn: deskView.btnReturn
-    property alias deskStatusText: deskView.deskStatusText
+    property alias studentLookupInput: circulationView.studentLookupInput
+    property alias btnLookupStudent: circulationView.btnLookupStudent
+    property alias checkoutStudentName: circulationView.checkoutStudentName
+    property alias barcodeInput: circulationView.barcodeInput
+    property alias btnCheckout: circulationView.btnCheckout
+    property alias btnReturn: circulationView.btnReturn
+    property alias deskStatusText: circulationView.deskStatusText
 
-    property alias activeLoanList: activeLoansView.activeLoanList
-    property alias activeLoanModel: activeLoansView.activeLoanModel
+    property alias activeLoanList: circulationView.activeLoanList
+    property alias activeLoanModel: circulationView.activeLoanModel
 
     property alias snapshotPathInput: syncView.snapshotPathInput
     property alias btnPreviewDiff: syncView.btnPreviewDiff
@@ -68,8 +69,8 @@ ApplicationWindow {
     property alias diffDetailsList: syncView.diffDetailsList
     property alias diffModel: syncView.diffModel
 
-    property alias fineList: finesView.fineList
-    property alias fineModel: finesView.fineModel
+    property alias fineList: circulationView.fineList
+    property alias fineModel: circulationView.fineModel
 
     property alias logList: auditLogView.logList
     property alias logModel: auditLogView.logModel
@@ -120,7 +121,8 @@ ApplicationWindow {
     property alias categoryListModel: barcodeGenView.categoryListModel
 
     property alias settingsView: settingsView
-    property alias navBtnSettings: navBtnSettings
+    property alias sidebarNav: sidebarNav
+    property alias navBtnSettings: sidebarNav.navBtnSettings
 
     // Dialog aliases
     property alias addBookDialog: bookDialogs.addBookDialog
@@ -162,171 +164,15 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
-        // Sidebar Navigation
-        Rectangle {
-            id: sidebarNavRect
-            objectName: "sidebarNavRect"
-            Layout.fillHeight: true
-            Layout.preferredWidth: Math.max(260, Math.min(340, Math.round(260 * Math.max(1.0, (settingsView ? (settingsView.currentFontSize / 14.0) * settingsView.currentUiScale : 1.0)))))
-            color: "#0f172a"
-
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: 16
-                spacing: 8
-
-                Text {
-                    text: "📚 ห้องสมุดโรงเรียน"
-                    color: "#ffffff"
-                    font.bold: true
-                    font.pixelSize: 18
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.topMargin: 10
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    height: 1
-                    color: "#334155"
-                    Layout.bottomMargin: 10
-                }
-
-                component NavBtn: StyledButton {
-                    variant: StyledButton.Ghost
-                    id: navBtnRoot
-                    property bool active: false
-                    property int textElideMode: navText.elide
-                    property bool textClip: navText.clip
-                    Layout.fillWidth: true
-                    implicitHeight: Math.max(38, Math.round(navText.implicitHeight + 18))
-                    Layout.preferredHeight: implicitHeight
-                    contentItem: Text {
-                        id: navText
-                        objectName: "navBtnText"
-                        text: navBtnRoot.text
-                        color: navBtnRoot.active ? "#38bdf8" : (navBtnRoot.hovered ? "#ffffff" : "#cbd5e1")
-                        font.pixelSize: 13
-                        font.bold: navBtnRoot.active
-                        verticalAlignment: Text.AlignVCenter
-                        leftPadding: 12
-                        rightPadding: 12
-                        elide: Text.ElideRight
-                        clip: true
-                    }
-                    background: Rectangle {
-                        implicitHeight: navBtnRoot.implicitHeight
-                        color: navBtnRoot.active ? "#1e293b" : (navBtnRoot.hovered ? "#334155" : "transparent")
-                        radius: 6
-                        border.color: navBtnRoot.active ? "#38bdf8" : "transparent"
-                        border.width: navBtnRoot.active ? 1 : 0
-                    }
-                }
-
-                NavBtn {
-                    text: "📖 แคตตาล็อกหนังสือ"
-                    active: stackLayout.currentIndex === 0
-                    onClicked: stackLayout.currentIndex = 0
-                }
-
-                NavBtn {
-                    id: navBtnGenerator
-                    objectName: "navBtnGenerator"
-                    text: "📚 เพิ่มหนังสือ / หมวดหมู่"
-                    active: stackLayout.currentIndex === 6
-                    onClicked: {
-                        window.initGeneratorPage()
-                        stackLayout.currentIndex = 6
-                    }
-                }
-
-                NavBtn {
-                    id: navBtnCategories
-                    objectName: "navBtnCategories"
-                    text: "🏷️ พิมพ์สติกเกอร์บาร์โค้ด"
-                    active: stackLayout.currentIndex === 7
-                    onClicked: {
-                        window.loadPrintableBooks()
-                        stackLayout.currentIndex = 7
-                    }
-                }
-
-                NavBtn {
-                    text: "🔄 เคาน์เตอร์ ยืม-คืน"
-                    active: stackLayout.currentIndex === 1
-                    onClicked: stackLayout.currentIndex = 1
-                }
-
-                NavBtn {
-                    text: "📋 รายการที่กำลังยืมอยู่"
-                    active: stackLayout.currentIndex === 2
-                    onClicked: {
-                        window.loadActiveLoans()
-                        stackLayout.currentIndex = 2
-                    }
-                }
-
-                NavBtn {
-                    text: "📥 Sync ข้อมูลนักเรียน"
-                    active: stackLayout.currentIndex === 3
-                    onClicked: stackLayout.currentIndex = 3
-                }
-
-                NavBtn {
-                    text: "💰 ค่าปรับและการชำระ"
-                    active: stackLayout.currentIndex === 4
-                    onClicked: {
-                        window.loadFines()
-                        stackLayout.currentIndex = 4
-                    }
-                }
-
-                NavBtn {
-                    text: "📜 ประวัติกิจกรรม (Audit Log)"
-                    active: stackLayout.currentIndex === 5
-                    onClicked: {
-                        window.loadLogs()
-                        stackLayout.currentIndex = 5
-                    }
-                }
-
-                NavBtn {
-                    id: navBtnSettings
-                    objectName: "navBtnSettings"
-                    text: "⚙️ การตั้งค่าระบบ (Settings)"
-                    active: stackLayout.currentIndex === 8
-                    onClicked: {
-                        settingsView.refreshLanServerInfo()
-                        stackLayout.currentIndex = 8
-                    }
-                }
-
-                Item { Layout.fillHeight: true }
-
-                StyledButton {
-                    variant: StyledButton.Ghost
-                    id: openWizardBtn
-                    objectName: "openWizardBtn"
-                    Layout.fillWidth: true
-                    text: "⚙️ ตัวช่วยสร้างฐานข้อมูล"
-                    font.pixelSize: 11
-                    flat: true
-                    contentItem: Text {
-                        text: openWizardBtn.text
-                        font: openWizardBtn.font
-                        color: "#94a3b8"
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    onClicked: firstLaunchDialog.open()
-                }
-
-                Text {
-                    text: "สถานะ: ฐานข้อมูลพร้อมใช้งาน"
-                    color: "#94a3b8"
-                    font.pixelSize: 12
-                    Layout.alignment: Qt.AlignHCenter
-                }
+        // Collapsible & Resizable Accordion Sidebar Navigation
+        SidebarNav {
+            id: sidebarNav
+            currentIndex: stackLayout.currentIndex
+            uiScale: settingsView ? ((settingsView.currentFontSize / 14.0) * settingsView.currentUiScale) : 1.0
+            onNavigateRequested: function(targetIndex) {
+                window.navigateTo(targetIndex)
             }
+            onWizardRequested: firstLaunchDialog.open()
         }
 
         // Content Area
@@ -337,7 +183,7 @@ ApplicationWindow {
             Layout.fillHeight: true
             currentIndex: 0
 
-            // 0. Book Catalog View
+            // 0. Book Catalog View (Searching Book)
             BookCatalogView {
                 id: catalogView
                 objectName: "bookCatalogView"
@@ -362,32 +208,51 @@ ApplicationWindow {
                 }
             }
 
-            // 1. Circulation Desk View
-            CirculationDeskView {
-                id: deskView
-                objectName: "deskView"
+            // 1. Circulation & Book Status View (Checkout/Return + Active Loans + Fines wrapped in one page)
+            CirculationAndStatusView {
+                id: circulationView
                 currentCheckoutStudent: window.currentCheckoutStudent
                 onLookupStudentRequested: window.lookupStudent()
                 onCheckoutRequested: window.doCheckout()
                 onReturnRequested: window.doReturn()
+                onLoadActiveLoansRequested: window.loadActiveLoans()
+                onLoadFinesRequested: window.loadFines()
             }
 
-            // 2. Active Loans View
-            ActiveLoansView {
-                id: activeLoansView
+            // 2. LAN Server Settings View
+            LanServerSettingsView {
+                id: lanServerSettingsView
             }
 
-            // 3. Student Sync View
+            // 3. Student Export / Import / Sync View
             StudentSyncView {
                 id: syncView
                 onPreviewDiffRequested: window.previewDiff()
                 onApplySyncRequested: window.applySync()
+                onExportStudentSnapshotRequested: function(path) {
+                    var res = JSON.parse(librarianAdmin.exportStudentSnapshot(path))
+                    syncView.setExportStudentResult(res)
+                }
             }
 
-            // 4. Fines Management View
-            FinesManagementView {
-                id: finesView
-                onLoadFinesRequested: window.loadFines()
+            // 4. Book Database Export / Import View
+            BookTransferSettingsView {
+                id: bookTransferSettingsView
+                onExportRequested: function(path, fmt) {
+                    var res = JSON.parse(librarianAdmin.exportBooksDatabase(path, fmt, bookTransferSettingsView.bookTransferCard.includeCirculation))
+                    bookTransferSettingsView.bookTransferCard.setExportResult(res)
+                }
+                onPreviewRequested: function(path, mode) {
+                    var res = JSON.parse(librarianAdmin.previewBooksImport(path, mode))
+                    bookTransferSettingsView.bookTransferCard.setPreviewResult(res)
+                }
+                onImportRequested: function(path, mode) {
+                    var res = JSON.parse(librarianAdmin.applyBooksImport(path, mode, "Librarian"))
+                    bookTransferSettingsView.bookTransferCard.setImportResult(res)
+                    if (res.ok) {
+                        window.refreshAfterBookTransfer()
+                    }
+                }
             }
 
             // 5. Shared Audit Log View (from common_qml)
@@ -396,7 +261,7 @@ ApplicationWindow {
                 title: "ประวัติกิจกรรมห้องสมุด (Audit Log)"
             }
 
-            // 6. Barcode Generator & Grouping View
+            // 6. Barcode Generator & Grouping View (Adding Book)
             BarcodeGeneratorView {
                 id: barcodeGenView
                 onBackToCatalogRequested: stackLayout.currentIndex = 0
@@ -430,7 +295,7 @@ ApplicationWindow {
                 }
             }
 
-            // 7. Dedicated Barcode Printout Generator View
+            // 7. Dedicated Barcode Printout Generator View (Barcode Book)
             CategoryManagementView {
                 id: categoryView
                 onAddCopiesRequested: function(bookId, title) {
@@ -438,28 +303,13 @@ ApplicationWindow {
                 }
             }
 
-            // 8. Visual Settings View
+            // 8. Visual & Font Settings View (Font Setting)
             SettingsView {
                 id: settingsView
                 objectName: "settingsView"
                 targetWindow: window
-                showLanServerCard: true
-                showBookTransferCard: true
-                onBookTransferExportRequested: function(path, fmt) {
-                    var res = JSON.parse(librarianAdmin.exportBooksDatabase(path, fmt, settingsView.bookTransferCard.includeCirculation))
-                    settingsView.bookTransferCard.setExportResult(res)
-                }
-                onBookTransferPreviewRequested: function(path, mode) {
-                    var res = JSON.parse(librarianAdmin.previewBooksImport(path, mode))
-                    settingsView.bookTransferCard.setPreviewResult(res)
-                }
-                onBookTransferImportRequested: function(path, mode) {
-                    var res = JSON.parse(librarianAdmin.applyBooksImport(path, mode, "Librarian"))
-                    settingsView.bookTransferCard.setImportResult(res)
-                    if (res.ok) {
-                        window.refreshAfterBookTransfer()
-                    }
-                }
+                showLanServerCard: false
+                showBookTransferCard: false
             }
         }
     }
@@ -525,6 +375,22 @@ ApplicationWindow {
     // -------------------------------------------------------------
     // Controller & Orchestration Functions
     // -------------------------------------------------------------
+
+    function navigateTo(targetIndex) {
+        if (targetIndex === 1) {
+            loadActiveLoans()
+            loadFines()
+        } else if (targetIndex === 2) {
+            lanServerSettingsView.refreshLanServerInfo()
+        } else if (targetIndex === 5) {
+            loadLogs()
+        } else if (targetIndex === 6) {
+            initGeneratorPage()
+        } else if (targetIndex === 7) {
+            loadPrintableBooks()
+        }
+        stackLayout.currentIndex = targetIndex
+    }
 
     function searchBooks() {
         catalogModel.clear()

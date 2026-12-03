@@ -9,6 +9,7 @@ Rectangle {
 
     property alias activeLoanList: activeLoanList
     property alias activeLoanModel: activeLoanModel
+    property bool showHeader: true
 
     ColumnLayout {
         anchors.fill: parent
@@ -16,6 +17,7 @@ Rectangle {
         spacing: 16
 
         Text {
+            visible: root.showHeader
             text: "รายการหนังสือที่กำลังยืมอยู่ทั้งหมด"
             font.bold: true
             font.pixelSize: 22

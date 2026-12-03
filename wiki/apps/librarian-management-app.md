@@ -8,14 +8,21 @@ apps/librarian_management_app/
 │   └── librarian_admin_adapter.py
 └── qml/
     ├── Main.qml
+    ├── components/
+    │   ├── SidebarNav.qml            # Collapsible/resizable accordion navigation sidebar
+    │   ├── SidebarGroup.qml          # Expandable dropdown group header + active dot
+    │   └── SidebarNavItem.qml        # Icon + label row button (expands or slim icon rail)
     ├── views/
-    │   ├── BookCatalogView.qml       # Tab 0: Book Catalog & Copy Status
-    │   ├── CirculationDeskView.qml   # Tab 1: Checkouts & Returns
-    │   ├── ActiveLoansView.qml       # Tab 2: Currently Loaned Out Books
-    │   ├── StudentSyncView.qml       # Tab 3: Snapshot Diff & Apply
-    │   ├── FinesManagementView.qml   # Tab 4: Unpaid / Paid Fines Ledger
-    │   ├── BarcodeGeneratorView.qml  # Tab 6: Book Registration (left) + Grouping Management (right)
-    │   └── CategoryManagementView.qml# Tab 7: Dedicated Barcode Printout Generator (Selectable / Print All A4 PDF)
+    │   ├── BookCatalogView.qml       # Stack 0: Searching Book (Catalog & Copy Status)
+    │   ├── CirculationAndStatusView.qml # Stack 1: Wrapped Checkout/Return + Active Loans + Fines
+    │   ├── CirculationDeskView.qml   # Sub-tab 0: Checkouts & Returns
+    │   ├── ActiveLoansView.qml       # Sub-tab 1: Currently Loaned Out Books
+    │   ├── FinesManagementView.qml   # Sub-tab 2: Unpaid / Paid Fines Ledger
+    │   ├── LanServerSettingsView.qml # Stack 2: LAN Server Settings Page
+    │   ├── StudentSyncView.qml       # Stack 3: Export / Import / Sync Student Snapshot & XLSX
+    │   ├── BookTransferSettingsView.qml # Stack 4: Book Database Export & Import Page
+    │   ├── BarcodeGeneratorView.qml  # Stack 6: Book Registration & Grouping Management
+    │   └── CategoryManagementView.qml# Stack 7: Dedicated Barcode Printout Generator
     └── dialogs/
         ├── BookActionDialogs.qml     # addBook, addCopies, barcodeConfirm, deleteBook
         ├── EditBookDialog.qml        # Dedicated modern edit dialog with copy count corrections
@@ -74,9 +81,18 @@ apps/librarian_management_app/
 - **Backward Compatibility**: `LibrarianAdminAdapter` retains `previewSync(snapshot_path)` and `applySync(snapshot_path)` for `.sqlite`/`.db` snapshots (`mode="merge"`, `missing_policy="keep"`).
 - **Responsive QML Layout**: Uses dynamic `implicitHeight` on control containers and `diffDetailsList` delegates, `Typography.applyToItem(this)` plus `uiScale` scaling on delegates, and explicit left-aligned vertically centered text.
 
-### 2.6 System Settings & Sidebar Navigation (`Main.qml` & `SettingsView.qml`)
-- Left sidebar navigation uses dynamic `implicitHeight: Math.max(38, Math.round(navText.implicitHeight + 18))` and `Layout.preferredHeight` on `NavBtn` to ensure active highlight pills cleanly encase text labels across all system font sizes and UI scaling factors.
-- Tab 8 embeds the shared `SettingsView.qml` (`showLanServerCard: true`) for real-time font family, font size (10–24px), and UI scaling (50%–150%) adjustment alongside live LAN Server management.
+### 2.6 System Settings & Collapsible Accordion Sidebar (`Main.qml`, `SidebarNav.qml`, `SettingsView.qml`)
+- **Collapsible & Resizable Dropdown Sidebar (`components/SidebarNav.qml`)**:
+  - Compact default expanded width (`236px`, drag-resizable `196px`–`380px` via `sidebarResizeHandle` on the right edge, double-click to reset) and toggles to a slim icon-only rail (`collapsedRailWidth`, ~`60px`, hover tooltips) via `btnToggleSidebar` (`«`/`»`).
+  - Organizes navigation into two expandable dropdown groups (`SidebarGroup.qml`):
+    1. **จัดการหนังสือ (`groupBookMgmt`)**: ค้นหาหนังสือ (`navBtnCatalog`, stack `0`), เพิ่มหนังสือ/หมวดหมู่ (`navBtnGenerator`, stack `6`), บาร์โค้ดหนังสือ (`navBtnCategories`, stack `7`), และ ยืม-คืน และสถานะ (`navBtnCirculation`, stack `1`).
+    2. **ตั้งค่าระบบ (`groupSettings`)**: ตั้งค่าฟอนต์และขนาด (`navBtnSettings`, stack `8`), ตั้งค่าเซิร์ฟเวอร์ LAN (`navBtnLanSettings`, stack `2`), ส่งออก / นำเข้าฐานข้อมูล (`navBtnDbTransfer`, stack `4`), ส่งออก / นำเข้า / ซิงค์นักเรียน (`navBtnStudentSync`, stack `3`), และ ประวัติกิจกรรม (`navBtnLogs`, stack `5`).
+  - Wrapped Circulation Page (`CirculationAndStatusView.qml`, stack `1`) consolidates Checkouts/Returns (`subTabDesk`), Active Loans (`subTabLoans`), and Fines (`subTabFines`) via a segmented pill bar on one page with count badges.
+- **Focused Setting Pages**:
+  - Stack `8` (`SettingsView.qml`): Font family, font size (`10–24px`), and UI scale (`50%–150%`).
+  - Stack `2` (`LanServerSettingsView.qml`): Wraps `SettingsLanServerCard.qml` (`lanServerCard`).
+  - Stack `4` (`BookTransferSettingsView.qml`): Wraps `DatabaseTransferCard.qml` (`bookTransferCard`).
+  - Stack `3` (`StudentSyncView.qml`): Adds `btnExportStudentSnapshot` wired to `LibrarianAdminAdapter.exportStudentSnapshot` (`data/sync/export.py`) alongside Excel/Snapshot preview & sync.
 
 ### 2.8 LAN Server Status & Live Configuration (`SettingsLanServerCard.qml` & `LanServiceManager`)
 - **Persistence (`core/network/lan_server_config.py`)**: Stores `{enabled, port, discovery_port, token}` in `SMTE-LibrarianManagement/lan_server_config.json` (overridable via `LIBRARIAN_LAN_CONFIG_PATH`), falling back to defaults (`enabled=True`, `port=8765`, `discovery_port=8766`, `token="123456"`) on missing or corrupt JSON and normalizing out-of-range/bool ports or empty tokens.

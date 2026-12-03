@@ -250,10 +250,10 @@ def test_librarian_main_wires_book_transfer_and_refreshes_catalog(qapp, tmp_path
     assert len(engine.rootObjects()) > 0
     window = engine.rootObjects()[0]
     try:
-        settings = window.findChild(QObject, "settingsView")
+        window.findChild(QObject, "navBtnDbTransfer").clicked.emit()
+        qapp.processEvents()
         card = window.findChild(QObject, "bookTransferCard")
-        assert settings.property("showBookTransferCard") is True
-        assert card is not None
+        assert card is not None and card.property("visible") is True
 
         QMetaObject.invokeMethod(card, "acceptImportPath", Qt.DirectConnection, Q_ARG("QVariant", bundle_path.as_uri()))
         qapp.processEvents()

@@ -8,6 +8,7 @@ Rectangle {
     color: "#ffffff"
 
     property var currentCheckoutStudent: null
+    property bool showHeader: true
 
     property alias studentLookupInput: studentLookupInput
     property alias btnLookupStudent: btnLookupStudent
@@ -27,6 +28,7 @@ Rectangle {
         spacing: 16
 
         Text {
+            visible: root.showHeader
             text: "เคาน์เตอร์ ยืม-คืน หนังสือ (Desk Checkout/Return)"
             font.bold: true
             font.pixelSize: 22
