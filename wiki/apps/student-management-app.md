@@ -46,6 +46,7 @@ All modal action dialogs are isolated into `StudentActionDialogs.qml` with expli
 - All database payloads sent to QML are passed through `_sanitize_for_qml` to convert `None` values into typed defaults (e.g. `""` for strings, `0` for numeric IDs) to prevent QML engine type errors.
 - Method returns use `Result.to_dict()` or `json.dumps({"ok": bool, "data": ..., "error": ..., "warnings": [...]})`.
 - Inherits `SettingsAdapterMixin` (`log_app_name = "SMTE-StudentManagement"`), exposing visual settings slots plus diagnostic slots `getLogInfo()`, `getSystemLogs(maxLines=200, errorsOnly=False)`, and `openLogFolder()` backed by `core/shared/log_diagnostics.py` (used by `AuditLogView.qml` `tabSystemLogs` / `SystemLogPanel` and `SettingsView.qml` `settingsDiagnosticsCard`).
+- **Qt `@Slot` Crash Guards (`core/shared/result_guards.py`)**: All **17** `@Slot` methods on `StudentAdminAdapter` (`logger_name="smte.student"`) and **7** inherited `@Slot` methods on `SettingsAdapterMixin` (`logger_name="smte.adapter"`) are decorated directly beneath `@Slot(...)` with `@safe_slot_result`, `@safe_slot_list`, `@safe_slot_dict`, `@safe_slot_bool`, `@safe_slot_int`, or `@safe_slot_void` so QML never receives silent crash `undefined` or unhandled C++/Qt exceptions (verified by `inspect_qt_slot_safety(StudentAdminAdapter)` in `tests/test_adapter_crash_guards.py`).
 
 ---
 
