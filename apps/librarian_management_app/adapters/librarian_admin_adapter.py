@@ -25,8 +25,8 @@ from core.library.services.book_transfer_service import (
     preview_books_import,
 )
 from core.student.services.student_service import StudentService
+from core.student.services.student_sync_service import apply_student_sync, preview_student_sync
 from data.repositories import book_repo, log_repo
-from data.sync.diff import compute_diff
 from data.sync.apply import apply_sync
 
 
@@ -517,25 +517,104 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         res = self.catalog_svc.delete_category(category_id, reassign_id)
         return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
 
+    @staticmethod
+    def _serialize_sync_result(res: Any) -> str:
+        payload = {
+            "ok": bool(res.ok),
+            "error": res.error,
+            "data": _sanitize_for_qml(res.data) if res.ok else None,
+            "warnings": _sanitize_for_qml(list(getattr(res, "warnings", None) or [])),
+        }
+        return json.dumps(payload)
+
+    def _validate_sync_path(
+        self, file_path: str, allowed_exts: Tuple[str, ...]
+    ) -> Tuple[Optional[str], Optional[str]]:
+        clean_path, err = _validate_input_path(file_path, allowed_exts, self.conn)
+        if err or not clean_path:
+            err_json = json.dumps({
+                "ok": False,
+                "error": err or "Invalid file path.",
+                "data": None,
+                "warnings": [],
+            })
+            return None, err_json
+        return clean_path, None
+
+    @Slot(str, result=str)
+    @Slot(str, str, result=str)
+    def previewStudentSync(
+        self, file_path: str, missing_policy: str = "mark_transferred_out"
+    ) -> str:
+        """Preview diff for importing students from .xlsx, snapshot.sqlite, or db_transfer bundle."""
+        clean_path, err_json = self._validate_sync_path(
+            file_path, (".xlsx", ".xls", ".sqlite", ".db")
+        )
+        if err_json or not clean_path:
+            return err_json or ""
+        res = preview_student_sync(
+            self.conn,
+            clean_path,
+            mode="merge",
+            missing_policy=missing_policy or "mark_transferred_out",
+        )
+        return self._serialize_sync_result(res)
+
+    @Slot(str, result=str)
+    @Slot(str, str, result=str)
+    @Slot(str, str, str, result=str)
+    @Slot(str, str, str, str, result=str)
+    def applyStudentSync(
+        self,
+        file_path: str,
+        mode: str = "merge",
+        missing_policy: str = "mark_transferred_out",
+        actor: str = "LIBRARIAN",
+    ) -> str:
+        """Apply validated student sync (.xlsx or .sqlite) with automatic 10-file rotating backup."""
+        clean_path, err_json = self._validate_sync_path(
+            file_path, (".xlsx", ".xls", ".sqlite", ".db")
+        )
+        if err_json or not clean_path:
+            return err_json or ""
+        res = apply_student_sync(
+            self.conn,
+            clean_path,
+            mode=mode or "merge",
+            missing_policy=missing_policy or "mark_transferred_out",
+            db_path=self._active_db_realpath() or "",
+            actor=actor or "LIBRARIAN",
+        )
+        if res.ok:
+            self._mark_first_launch_done()
+        return self._serialize_sync_result(res)
+
     @Slot(str, result=str)
     def previewSync(self, snapshot_path: str) -> str:
-        """Calculate and return diff preview from incoming snapshot."""
-        clean_path, err = _validate_input_path(snapshot_path, (".sqlite", ".db"), self.conn)
-        if err or not clean_path:
-            return json.dumps({"ok": False, "error": err or "Invalid snapshot path.", "data": None})
-        res = compute_diff(clean_path, self.conn)
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        """Calculate and return diff preview from incoming snapshot (backward-compatible)."""
+        clean_path, err_json = self._validate_sync_path(snapshot_path, (".sqlite", ".db"))
+        if err_json or not clean_path:
+            return err_json or ""
+        res = preview_student_sync(self.conn, clean_path, mode="merge", missing_policy="keep")
+        return self._serialize_sync_result(res)
 
     @Slot(str, result=str)
     def applySync(self, snapshot_path: str) -> str:
-        """Apply snapshot into local mirror."""
-        clean_path, err = _validate_input_path(snapshot_path, (".sqlite", ".db"), self.conn)
-        if err or not clean_path:
-            return json.dumps({"ok": False, "error": err or "Invalid snapshot path.", "data": None})
-        res = apply_sync(clean_path, self.conn)
+        """Apply snapshot into local mirror (backward-compatible)."""
+        clean_path, err_json = self._validate_sync_path(snapshot_path, (".sqlite", ".db"))
+        if err_json or not clean_path:
+            return err_json or ""
+        res = apply_student_sync(
+            self.conn,
+            clean_path,
+            mode="merge",
+            missing_policy="keep",
+            db_path=self._active_db_realpath() or "",
+            actor="LIBRARIAN",
+        )
         if res.ok:
             self._mark_first_launch_done()
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return self._serialize_sync_result(res)
 
     @Slot(result=str)
     def getActivityLogs(self) -> str:

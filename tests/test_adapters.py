@@ -274,6 +274,119 @@ def test_librarian_apply_sync_url_normalization(librarian_adapter, tmp_path):
     assert res["ok"] is False  # file not found, not a URL crash
 
 
+def _build_sync_xlsx(path, m1_rows, room_changes=None):
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "ม.1"
+    ws.append(["รายชื่อนักเรียนชั้นมัธยมศึกษาปีที่ 1/1 ภาคเรียนที่ 2 ปีการศึกษา 2569"])
+    ws.append(["ที่", "เลขประจำตัว", "ชื่อ - นามสกุล", "เลขประจำตัวประชาชน"])
+    for r in m1_rows:
+        ws.append(list(r))
+    for g in ("ม.2", "ม.3", "ม.4", "ม.5", "ม.6"):
+        gws = wb.create_sheet(g)
+        gws.append([f"รายชื่อนักเรียนชั้นมัธยมศึกษาปีที่ {g[2:]}/1 ภาคเรียนที่ 2 ปีการศึกษา 2569"])
+        gws.append(["ที่", "เลขประจำตัว", "ชื่อ - นามสกุล", "เลขประจำตัวประชาชน"])
+    if room_changes is not None:
+        rws = wb.create_sheet("ย้ายห้อง")
+        for _ in range(4):
+            rws.append(["header"])
+        for r in room_changes:
+            rws.append(list(r))
+    wb.save(path)
+    wb.close()
+
+
+def test_librarian_student_sync_xlsx_and_backup_rotation(tmp_path):
+    db_file = tmp_path / "library_sync.sqlite"
+    conn = get_connection(str(db_file), pin="123456")
+    apply_migrations(conn)
+    conn.execute(
+        "INSERT INTO students (student_id, full_name, status) VALUES "
+        "(2001, 'นักเรียน เดิม', 'active'), "
+        "(2002, 'นักเรียน หายไป', 'active')"
+    )
+    conn.commit()
+    try:
+        adapter = LibrarianAdminAdapter(conn)
+        xlsx_path = tmp_path / "students_2569_2.xlsx"
+        _build_sync_xlsx(
+            xlsx_path,
+            m1_rows=[(1, 2001, "นายนักเรียน เดิม", None), (2, 3001, "เด็กชายใหม่ ซิงค์", None)],
+            room_changes=[(1, None, "ไม่มีรหัส", "ม.1/1", "ม.1/2", "2026-01-10", "")],
+        )
+
+        prev = json.loads(adapter.previewStudentSync(str(xlsx_path), "mark_transferred_out"))
+        assert prev["ok"] is True
+        assert prev["data"]["source_type"] == "school_xlsx"
+        assert prev["data"]["summary"]["new_count"] == 1
+        assert prev["data"]["summary"]["missing_count"] == 1
+        assert prev["warnings"]
+
+        # Reject legacy .xls with clear Thai message and reject active DB
+        legacy_xls = tmp_path / "legacy.xls"
+        legacy_xls.write_bytes(b"legacy")
+        xls_res = json.loads(adapter.previewStudentSync(str(legacy_xls), "mark_transferred_out"))
+        assert xls_res["ok"] is False
+        assert ".xlsx" in xls_res["error"]
+        assert json.loads(adapter.previewStudentSync(str(db_file), "mark_transferred_out"))["ok"] is False
+        assert json.loads(adapter.applyStudentSync(str(db_file), "merge", "mark_transferred_out", "LIBRARIAN"))["ok"] is False
+
+        # Apply 11 times to verify 10-file rotating backup inside backups/
+        for idx in range(11):
+            applied = json.loads(
+                adapter.applyStudentSync(str(xlsx_path), "merge", "mark_transferred_out", "LIBRARIAN")
+            )
+            assert applied["ok"] is True
+            assert applied["data"]["backup_path"]
+            # Sleep briefly so timestamped backup names are distinct if needed, or rename doesn't collide
+            backups = sorted((tmp_path / "backups").glob("library_sync.pre_import_*.sqlite"))
+            assert len(backups) <= 10
+            if idx == 10:
+                assert len(backups) == 10
+
+        row_2002 = conn.execute("SELECT status FROM students WHERE student_id = 2002").fetchone()
+        row_3001 = conn.execute("SELECT status FROM students WHERE student_id = 3001").fetchone()
+        assert row_2002[0] == "transferred_out"
+        assert row_3001[0] == "active"
+    finally:
+        conn.close()
+
+
+def test_librarian_legacy_sync_slots_backward_compatible(tmp_path):
+    from data.sync.export import export_snapshot
+
+    src_conn = get_connection(str(tmp_path / "src.sqlite"), pin="123456")
+    apply_migrations(src_conn)
+    src_conn.execute("INSERT INTO students (student_id, full_name, status) VALUES (5555, 'ใหม่ สแนปชอต', 'active')")
+    src_conn.commit()
+    snap_path = tmp_path / "snap.sqlite"
+    export_snapshot(src_conn, str(snap_path))
+    src_conn.close()
+
+    db_file = tmp_path / "lib_compat.sqlite"
+    conn = get_connection(str(db_file), pin="123456")
+    apply_migrations(conn)
+    conn.execute("INSERT INTO students (student_id, full_name, status) VALUES (2001, 'เดิม คงไว้', 'active')")
+    conn.commit()
+    try:
+        adapter = LibrarianAdminAdapter(conn)
+        prev = json.loads(adapter.previewSync(snap_path.as_uri()))
+        assert prev["ok"] is True
+        for key in ("new_count", "changed_count", "status_changes_count", "id_renumbered_count"):
+            assert key in prev["data"]["summary"]
+        assert "changed" in prev["data"] and "id_renumbered" in prev["data"]
+
+        applied = json.loads(adapter.applySync(snap_path.as_uri()))
+        assert applied["ok"] is True
+        assert conn.execute("SELECT status FROM students WHERE student_id = 2001").fetchone()[0] == "active"
+        assert conn.execute("SELECT status FROM students WHERE student_id = 5555").fetchone()[0] == "active"
+        assert adapter.isFirstLaunch() is False
+        assert len(list((tmp_path / "backups").glob("lib_compat.pre_import_*.sqlite"))) == 1
+    finally:
+        conn.close()
+
+
 def test_librarian_list_categories(librarian_adapter):
     adapter, _ = librarian_adapter
     adapter.addCategory("นิยาย")

@@ -607,36 +607,22 @@ ApplicationWindow {
     }
 
     function previewDiff() {
-        diffModel.clear()
-        var res = JSON.parse(librarianAdmin.previewSync(snapshotPathInput.text))
-        if (!res.ok) {
-            diffSummaryText.text = "เกิดข้อผิดพลาด: " + res.error
-            return
-        }
-        var s = res.data.summary
-        diffSummaryText.text = "ผลการตรวจสอบ: นักเรียนใหม่ " + s.new_count + " คน, มีการเปลี่ยนแปลง " + s.changed_count + " คน (" + s.status_changes_count + " คนเปลี่ยนสถานะ), เปลี่ยนรหัส ID " + s.id_renumbered_count + " คน"
-        applySyncBtn.enabled = true
-
-        for (var i = 0; i < res.data.changed.length; i++) {
-            var c = res.data.changed[i]
-            diffModel.append({
-                desc: "• เปลี่ยนแปลง: " + c.student_name + " (รหัส " + c.student_id + ") " + (c.status_changed ? "[สถานะเปลี่ยน!]" : ""),
-                is_status: c.status_changed
-            })
-        }
-        for (var j = 0; j < res.data.id_renumbered.length; j++) {
-            var r = res.data.id_renumbered[j]
-            diffModel.append({
-                desc: "• เปลี่ยนรหัสนักเรียน: " + r.old_id + " -> " + r.new_id + " (" + r.student_name + ")",
-                is_status: true
-            })
-        }
+        var res = JSON.parse(
+            librarianAdmin.previewStudentSync(snapshotPathInput.text, syncView.selectedMissingPolicy)
+        )
+        syncView.setPreviewResult(res)
     }
 
     function applySync() {
-        var res = JSON.parse(librarianAdmin.applySync(snapshotPathInput.text))
-        diffSummaryText.text = res.ok ? "นำเข้าข้อมูลนักเรียนสำเร็จเรียบร้อย!" : ("เกิดข้อผิดพลาด: " + res.error)
-        applySyncBtn.enabled = false
+        var res = JSON.parse(
+            librarianAdmin.applyStudentSync(
+                snapshotPathInput.text,
+                "merge",
+                syncView.selectedMissingPolicy,
+                "LIBRARIAN"
+            )
+        )
+        syncView.setApplyResult(res)
     }
 
     // Forwarding to Barcode Generator View

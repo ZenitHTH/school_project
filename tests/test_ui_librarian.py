@@ -427,6 +427,112 @@ def test_sync_preview_and_apply(lib_ui):
     assert "สำเร็จเรียบร้อย" in summary_text.property("text")
 
 
+def test_sync_view_remake_filters_invalidation_and_xlsx_backup(lib_ui):
+    import openpyxl
+
+    window = lib_ui["window"]
+    tmp = lib_ui["tmp_path"]
+    conn = lib_ui["conn"]
+
+    # Seed an extra active student absent from incoming xlsx to test missing category
+    conn.execute("INSERT INTO students (student_id, full_name, status) VALUES (2003, 'นักเรียน ไม่อยู่ในไฟล์', 'active')")
+    conn.commit()
+
+    # Check new UI controls exist
+    for name in (
+        "btnBrowseSyncFile",
+        "missingPolicyCombo",
+        "syncStatusBanner",
+        "filterAllBtn",
+        "filterStatusBtn",
+        "filterUpdatedBtn",
+        "filterNewBtn",
+        "filterMissingBtn",
+    ):
+        assert find(window, name) is not None, f"Missing sync UI objectName: {name}"
+
+    xlsx_path = tmp / "remake_sync.xlsx"
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "ม.1"
+    ws.append(["รายชื่อนักเรียนชั้นมัธยมศึกษาปีที่ 1/1 ภาคเรียนที่ 2 ปีการศึกษา 2569"])
+    ws.append(["ที่", "เลขประจำตัว", "ชื่อ - นามสกุล", "เลขประจำตัวประชาชน"])
+    ws.append([1, 2001, "สมเกียรติ ยืมดี", None])  # new room/enrollment -> updated
+    ws.append([2, 5556, "เด็กหญิงใหม่ เอ็กซ์เซล", None])  # new
+    for g in ("ม.2", "ม.3", "ม.4", "ม.5", "ม.6"):
+        gws = wb.create_sheet(g)
+        gws.append([f"รายชื่อนักเรียนชั้นมัธยมศึกษาปีที่ {g[2:]}/1 ภาคเรียนที่ 2 ปีการศึกษา 2569"])
+        gws.append(["ที่", "เลขประจำตัว", "ชื่อ - นามสกุล", "เลขประจำตัวประชาชน"])
+    rws = wb.create_sheet("ย้ายห้อง")
+    for _ in range(4):
+        rws.append(["header"])
+    rws.append([1, None, "แถวไม่มีรหัส", "ม.1/1", "ม.1/2", "2026-01-10", ""])
+    wb.save(xlsx_path)
+    wb.close()
+
+    path_input = find(window, "snapshotPathInput")
+    apply_btn = find(window, "applySyncBtn")
+    summary_text = find(window, "diffSummaryText")
+    diff_model = find(window, "diffModel")
+    banner = find(window, "syncStatusBanner")
+    policy_combo = find(window, "missingPolicyCombo")
+
+    # Preview xlsx
+    path_input.setProperty("text", str(xlsx_path))
+    process(lib_ui["app"])
+    invoke(window, "previewDiff")
+    process(lib_ui["app"])
+
+    assert "ผลการตรวจสอบ" in summary_text.property("text")
+    assert apply_btn.property("enabled") is True
+    assert diff_model.property("count") >= 2
+    assert "คำเตือน" in banner.property("text")
+
+    # Filter to 'new' and 'missing', then back to 'all'
+    total_count = diff_model.property("count")
+    find(window, "filterNewBtn").clicked.emit()
+    process(lib_ui["app"])
+    assert diff_model.property("count") == 1
+    find(window, "filterMissingBtn").clicked.emit()
+    process(lib_ui["app"])
+    assert diff_model.property("count") == 1
+    find(window, "filterAllBtn").clicked.emit()
+    process(lib_ui["app"])
+    assert diff_model.property("count") == total_count
+
+    # Changing path invalidates preview immediately
+    path_input.setProperty("text", str(tmp / "changed.xlsx"))
+    process(lib_ui["app"])
+    assert apply_btn.property("enabled") is False
+    assert diff_model.property("count") == 0
+
+    # Restore path, preview, then changing missingPolicyCombo invalidates preview immediately
+    path_input.setProperty("text", str(xlsx_path))
+    process(lib_ui["app"])
+    invoke(window, "previewDiff")
+    process(lib_ui["app"])
+    assert apply_btn.property("enabled") is True
+
+    policy_combo.setProperty("currentIndex", 1)
+    process(lib_ui["app"])
+    assert apply_btn.property("enabled") is False
+    assert diff_model.property("count") == 0
+
+    # Re-preview with mark_transferred_out (index 0) and apply
+    policy_combo.setProperty("currentIndex", 0)
+    process(lib_ui["app"])
+    invoke(window, "previewDiff")
+    process(lib_ui["app"])
+    assert apply_btn.property("enabled") is True
+
+    invoke(window, "applySync")
+    process(lib_ui["app"])
+    assert "สำเร็จเรียบร้อย" in summary_text.property("text")
+    assert apply_btn.property("enabled") is False
+    assert "backups" in banner.property("text")
+    assert conn.execute("SELECT status FROM students WHERE student_id = 2003").fetchone()[0] == "transferred_out"
+
+
 # ---------------------------------------------------------------------------
 # 6. Fines & Logs Screens
 # ---------------------------------------------------------------------------
