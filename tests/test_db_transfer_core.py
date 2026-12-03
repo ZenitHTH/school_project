@@ -76,6 +76,48 @@ def test_create_pre_import_backup_writes_valid_copy(tmp_path):
     conn.close()
 
 
+def test_create_pre_import_backup_rotates_to_max_backups_and_prunes_salts(tmp_path):
+    db_file = tmp_path / "library.sqlite"
+    salt_file = tmp_path / "library.sqlite.salt"
+    salt_file.write_bytes(b"salt1234")
+    conn = sqlite3.connect(db_file)
+    conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+    conn.commit()
+
+    created = []
+    for _ in range(12):
+        res = create_pre_import_backup(conn, str(db_file), max_backups=10)
+        assert res.is_ok()
+        created.append(res.unwrap())
+    conn.close()
+
+    backup_dir = tmp_path / "backups"
+    kept_dbs = sorted(backup_dir.glob("library.pre_import_*.sqlite"))
+    kept_salts = sorted(backup_dir.glob("library.pre_import_*.sqlite.salt"))
+    assert len(kept_dbs) == 10
+    assert len(kept_salts) == 10
+    assert not os.path.exists(created[0])
+    assert not os.path.exists(f"{created[0]}.salt")
+    assert not os.path.exists(created[1])
+    assert not os.path.exists(f"{created[1]}.salt")
+    assert os.path.exists(created[-1])
+    assert os.path.exists(f"{created[-1]}.salt")
+
+
+def test_create_pre_import_backup_without_max_backups_keeps_all(tmp_path):
+    db_file = tmp_path / "library.sqlite"
+    conn = sqlite3.connect(db_file)
+    conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+    conn.commit()
+
+    for _ in range(11):
+        assert create_pre_import_backup(conn, str(db_file)).is_ok()
+    conn.close()
+
+    backup_dir = tmp_path / "backups"
+    assert len(list(backup_dir.glob("library.pre_import_*.sqlite"))) == 11
+
+
 def test_xlsx_bundle_roundtrip_and_missing_sheet_rejection(tmp_path):
     out = tmp_path / "bundle.xlsx"
     sheets = [
