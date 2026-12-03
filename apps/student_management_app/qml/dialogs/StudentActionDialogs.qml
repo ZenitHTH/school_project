@@ -335,6 +335,7 @@ Item {
 
         onAccepted: {
             var yr = parseInt(diffYearInput.text) || 2568
+            if (yr > 2400) yr -= 543
             var sem = parseInt(diffSemInput.text) || 1
             var res = JSON.parse(studentAdmin.applyXlsxDiff(rootWindow.selectedXlsxPath, yr, sem, "Admin"))
             if (res.ok) {

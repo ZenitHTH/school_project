@@ -130,3 +130,24 @@ def test_apply_sync_opens_snapshot_once(sync_env, monkeypatch):
     assert res.ok is True
     assert len(connect_calls) == 1
 
+
+def test_export_snapshot_selects_latest_enrollment_by_term_order(sync_env):
+    s_conn = sync_env["s_conn"]
+    snap_path = sync_env["snapshot_path"]
+    s_conn.execute("INSERT INTO students (student_id, full_name, status) VALUES (3001, 'นายลำดับ เทอม', 'active')")
+    s_conn.execute(
+        "INSERT INTO enrollments (student_id, academic_year, semester, grade_level, room) VALUES "
+        "(3001, 2026, 2, 'ม.3', 4), "
+        "(3001, 2026, 1, 'ม.3', 1)"
+    )
+    s_conn.commit()
+
+    res = export_snapshot(s_conn, snap_path)
+    assert res.ok is True
+    import sqlite3
+    snap = sqlite3.connect(snap_path)
+    snap.row_factory = sqlite3.Row
+    row = snap.execute("SELECT academic_year, semester, room FROM enrollments WHERE student_id = 3001").fetchone()
+    snap.close()
+    assert (row["academic_year"], row["semester"], row["room"]) == (2026, 2, 4)
+

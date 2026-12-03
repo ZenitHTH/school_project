@@ -287,3 +287,26 @@ def test_rewind_sequence_rejects_unwhitelisted_table(repo_db):
     with pytest.raises(ValueError, match="Unsupported sequence target"):
         book_repo._rewind_sequence(repo_db, "books", "copy_id")
 
+
+def test_student_repo_selects_latest_enrollment_by_term_not_insert_id(repo_db):
+    repo_db.execute(
+        "INSERT INTO students (student_id, full_name, status) VALUES (6001, 'นายทดสอบ ลำดับ', 'active')"
+    )
+    # Insert newer term FIRST (id=1), then older term SECOND (id=2)
+    repo_db.execute(
+        "INSERT INTO enrollments (student_id, academic_year, semester, grade_level, room) VALUES "
+        "(6001, 2026, 2, 'ม.2', 3), "
+        "(6001, 2025, 1, 'ม.1', 1)"
+    )
+    repo_db.commit()
+
+    stu = student_repo.get_student(repo_db, 6001)
+    assert stu["academic_year"] == 2026
+    assert stu["semester"] == 2
+    assert stu["grade_level"] == "ม.2"
+    assert stu["room"] == 3
+
+    found = student_repo.search_students(repo_db, query="", grade_level="ม.2", room=3)
+    assert [r["student_id"] for r in found] == [6001]
+    assert student_repo.search_students(repo_db, query="", grade_level="ม.1", room=1) == []
+

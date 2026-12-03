@@ -84,7 +84,7 @@ def test_xlsx_diff_categorization_and_atomic_apply(conn):
 
         # Verify student 101 new enrollment period added without clobbering history
         e101 = conn.execute(
-            "SELECT * FROM enrollments WHERE student_id = 101 AND academic_year = 2567"
+            "SELECT * FROM enrollments WHERE student_id = 101 AND academic_year = 2024"
         ).fetchone()
         assert e101 is not None
         assert e101["grade_level"] == "ม.2"
@@ -105,7 +105,7 @@ def test_student_diff_import_and_promotion_real_file(conn, tmp_path):
     )
     conn.execute(
         "INSERT INTO enrollments (id, student_id, academic_year, semester, grade_level, room) "
-        "VALUES (1, 1001, 2567, 1, 'ม.1', 1)"
+        "VALUES (1, 1001, 2024, 1, 'ม.1', 1)"
     )
     conn.commit()
 
@@ -161,13 +161,13 @@ def test_student_diff_import_and_promotion_real_file(conn, tmp_path):
     assert apply_res.data["new_added"] == 1
     assert apply_res.data["promoted"] == 1
 
-    # Verify history preserved
+    # Verify history preserved in CE years
     enrs = conn.execute("SELECT * FROM enrollments WHERE student_id = 1001 ORDER BY academic_year ASC").fetchall()
     assert len(enrs) == 2
     assert enrs[0]["grade_level"] == "ม.1"
-    assert enrs[0]["academic_year"] == 2567
+    assert enrs[0]["academic_year"] == 2024
     assert enrs[1]["grade_level"] == "ม.2"
-    assert enrs[1]["academic_year"] == 2568
+    assert enrs[1]["academic_year"] == 2025
 
     # Verify new student active
     s2002 = conn.execute("SELECT * FROM students WHERE student_id = 2002").fetchone()
@@ -211,5 +211,54 @@ def test_xlsx_diff_warnings_on_conflict_and_missing(conn):
         assert res.has_warnings()
         assert any("ข้อขัดแย้ง" in w for w in res.warnings)
         assert any("ไม่พบข้อมูลนักเรียน" in w for w in res.warnings)
+
+
+def test_xlsx_diff_rollover_same_room_ce_year_and_prefix_update(conn):
+    conn.execute(
+        "INSERT INTO students (student_id, national_id, prefix, first_name, last_name, full_name, gender, status) "
+        "VALUES (301, '111333', 'เด็กชาย', 'กิตติ', 'สุขใจ', 'เด็กชายกิตติ สุขใจ', 'M', 'active')"
+    )
+    conn.execute(
+        "INSERT INTO enrollments (student_id, academic_year, semester, grade_level, room) "
+        "VALUES (301, 2026, 1, 'ม.3', 2)"
+    )
+    conn.commit()
+
+    parsed_rows = [
+        {
+            "student_id": 301,
+            "national_id": "111333",
+            "prefix": "นาย",
+            "first_name": "กิตติ",
+            "last_name": "สุขใจ",
+            "full_name": "นายกิตติ สุขใจ",
+            "gender": "M",
+            "grade_level": "ม.3",
+            "room": 2,
+            "track": "วิทย์-คณิต",
+            "seq_no": 5,
+            "academic_year": 2026,
+            "semester": 2,
+        }
+    ]
+    with patch("core.importers.xlsx_diff_importer.parse_roster_sheets", return_value=parsed_rows):
+        diff_res = calculate_xlsx_diff(conn, "dummy.xlsx")
+        assert diff_res.is_ok()
+        diff = diff_res.data
+        assert len(diff["grade_room_changes"]) == 1
+        assert len(diff["identity_conflicts"]) == 1
+        apply_res = apply_xlsx_diff(conn, diff, academic_year=2569, semester=2, actor="Admin")
+        assert apply_res.is_ok()
+
+    enrs = conn.execute(
+        "SELECT academic_year, semester, grade_level, room FROM enrollments WHERE student_id = 301 ORDER BY semester ASC"
+    ).fetchall()
+    assert [(r["academic_year"], r["semester"], r["grade_level"], r["room"]) for r in enrs] == [
+        (2026, 1, "ม.3", 2),
+        (2026, 2, "ม.3", 2),
+    ]
+    stu = conn.execute("SELECT prefix, first_name, last_name, full_name FROM students WHERE student_id = 301").fetchone()
+    assert stu["prefix"] == "นาย"
+    assert stu["full_name"] == "นายกิตติ สุขใจ"
 
 
