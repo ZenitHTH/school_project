@@ -27,8 +27,22 @@ The `apps/common_qml/` folder contains shared, production-tested QML components 
 - **Properties**: `text`, `isError`, `duration`.
 
 ### 1.4 `AuditLogView.qml`
-- Standardized audit log viewer component displaying timestamp, actor, entity, action, and detail.
-- **Properties**: `logList`, `logModel`.
+- Standardized tabbed log viewer switching between the database activity log and in-app system/crash diagnostics (`activeTab`: `0` = Audit, `1` = System Logs).
+- Tab 0 (`tabAuditLogs`): displays activity log rows (`logged_at`, `action`, `detail`) in `logList` / `logModel` with dynamic delegate height and `Typography.applyToItem(this)`.
+- Tab 1 (`tabSystemLogs`): embeds `SystemLogPanel` (`systemLogPanel`) and triggers `systemLogPanel.refresh()` whenever `activeTab === 1`.
+- **Properties**: `title`, `logList`, `logModel`, `activeTab`.
+- **ObjectNames**: `tabAuditLogs`, `tabSystemLogs`, `logList`, `logModel`, `systemLogPanel`.
+
+### 1.4a `SystemLogPanel.qml`
+- Shared diagnostic log panel (registered in `apps/common_qml/qmldir`) for inspecting per-app `app.log` entries and `crash.log` excerpts via the active adapter (`librarianAdmin`, `studentAdmin`, or `boothAdapter`).
+- Calls `adapter.getSystemLogs(250, chkErrorsOnly.checked)` on refresh and `adapter.openLogFolder()` from `btnOpenLogFolder`.
+- Features:
+  - Active log path summary (`systemLogPathText`), Error/Crash-only filter (`chkErrorsOnly`), manual refresh (`btnRefreshSystemLogs`), OS log-folder button (`btnOpenLogFolder`), and feedback banner (`systemLogFeedbackBanner`).
+  - Conditional `crash.log` alert banner (`crashAlertBanner` / `crashExcerptText`, visible when `crashExcerpt !== ""`) surfacing the latest fatal/native crash trace.
+  - Dynamic-height `systemLogList` (`systemLogModel`) with color-coded severity badges (`severityBadge` for `ERROR`/`CRITICAL`, `WARNING`/`WARN`, `INFO`/`DEBUG`), logger tags, wrapping messages, and `Typography.applyToItem(this)`.
+- **Properties**: `logDirPath`, `appLogPath`, `crashExcerpt`, `statusMessage`, `statusIsError`, `systemLogList`, `systemLogModel`, `chkErrorsOnly`.
+- **Functions**: `refresh()`, `openFolder()`.
+- **ObjectNames**: `systemLogPathText`, `chkErrorsOnly`, `btnRefreshSystemLogs`, `btnOpenLogFolder`, `systemLogFeedbackBanner`, `crashAlertBanner`, `crashExcerptText`, `systemLogList`, `systemLogModel`, `severityBadge`.
 
 ### 1.5 `FirstLaunchDialog.qml`
 - First-time wizard dialog greeting the user when database is empty.
@@ -43,13 +57,14 @@ The `apps/common_qml/` folder contains shared, production-tested QML components 
   - UI scaling slider constrained between 50% (0.5x) and 150% (1.5x) with preset quick buttons (75%, 100%, 125%, 150%).
   - Live interactive preview card displaying typography hierarchy in real time; modularized across `SettingsHeader.qml`, `SettingsControlsCard.qml`, `SettingsPreviewCard.qml`, and `SettingsFooter.qml`.
   - Global application typography propagation across all views via `Typography.js` and Qt application font sync (`setAppFont`).
-  - Auto-loads persisted settings on `Component.onCompleted` from active adapter (`loadSettings`).
+  - Auto-loads persisted settings and log diagnostics metadata on `Component.onCompleted` from active adapter (`loadSettings`, `getLogInfo`).
   - Manual persistence via "💾 บันทึกการตั้งค่า (Save Settings)" button (`btnSaveSettings`) invoking `saveSettings`.
   - Reset to factory defaults button (`btnResetSettings`) persisting defaults via `resetSettings`.
-- **Properties**: `currentFontFamily`, `activeFontFamily`, `currentFontSize`, `currentUiScale`, `targetWindow`, `showLanServerCard` (default `false`; set `true` in Librarian Management App to reveal `SettingsLanServerCard`), `showLanClientCard` (default `false`; set `true` in Self-Service Booth App to reveal `SettingsLanClientCard`).
-- **Signals**: `settingsChanged()`, `resetRequested()`, `lanConnectionUpdated(var status)`.
-- **Functions**: `loadPersistedSettings()`, `saveSettings()`, `resetToDefaults()`, `applySettingsToWindow()`, `refreshLanServerInfo()`, `refreshLanClientInfo()`.
-- **ObjectNames**: `settingsView`, `fontFamilyCombo`, `fontSizeSlider`, `btnFontSizeMinus`, `btnFontSizePlus`, `scaleSlider`, `btnResetSettings`, `btnSaveSettings`, `saveStatusText`, `previewCard`, `lanServerCard`, `lanClientCard`.
+  - Conditional **Diagnostics card** (`settingsDiagnosticsCard`, visible when the active adapter exposes `openLogFolder`) displaying the active log directory (`settingsLogPathText`), an "เปิดโฟลเดอร์ Log" trigger (`btnSettingsOpenLogFolder`), and status feedback (`settingsDiagnosticsStatusText`).
+- **Properties**: `currentFontFamily`, `activeFontFamily`, `currentFontSize`, `currentUiScale`, `targetWindow`, `showLanServerCard` (default `false`; set `true` in Librarian Management App to reveal `SettingsLanServerCard`), `showLanClientCard` (default `false`; set `true` in Self-Service Booth App to reveal `SettingsLanClientCard`), `showBookTransferCard` (default `false`), `hasLogDiagnostics`, `diagnosticsLogDir`, `diagnosticsStatus`, `diagnosticsStatusError`.
+- **Signals**: `settingsChanged()`, `resetRequested()`, `lanConnectionUpdated(var status)`, `bookTransferExportRequested(string path, string fmt)`, `bookTransferPreviewRequested(string path, string mode)`, `bookTransferImportRequested(string path, string mode)`.
+- **Functions**: `loadPersistedSettings()`, `saveSettings()`, `resetToDefaults()`, `applySettingsToWindow()`, `refreshLanServerInfo()`, `refreshLanClientInfo()`, `loadLogDiagnostics()`, `openSettingsLogFolder()`.
+- **ObjectNames**: `settingsView` (`settingsRoot`), `fontFamilyCombo`, `fontSizeSlider`, `btnFontSizeMinus`, `btnFontSizePlus`, `scaleSlider`, `btnResetSettings`, `btnSaveSettings`, `saveStatusText`, `previewCard`, `lanServerCard`, `lanClientCard`, `bookTransferCard`, `settingsDiagnosticsCard`, `settingsLogPathText`, `btnSettingsOpenLogFolder`, `settingsDiagnosticsStatusText`.
 
 ### 1.6a `SettingsLanServerCard.qml`
 - Shared card component embedded at the bottom of `SettingsView.qml` (visible only when `showLanServerCard: true`) for inspecting and live-configuring the Librarian embedded LAN server (`BoothLanServer` + `LanDiscoveryResponder`).

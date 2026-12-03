@@ -89,10 +89,11 @@ apps/librarian_management_app/
     2. **ตั้งค่าระบบ (`groupSettings`)**: ตั้งค่าฟอนต์และขนาด (`navBtnSettings`, stack `8`), ตั้งค่าเซิร์ฟเวอร์ LAN (`navBtnLanSettings`, stack `2`), ส่งออก / นำเข้าฐานข้อมูล (`navBtnDbTransfer`, stack `4`), ส่งออก / นำเข้า / ซิงค์นักเรียน (`navBtnStudentSync`, stack `3`), และ ประวัติกิจกรรม (`navBtnLogs`, stack `5`).
   - Wrapped Circulation Page (`CirculationAndStatusView.qml`, stack `1`) consolidates Checkouts/Returns (`subTabDesk`), Active Loans (`subTabLoans`), and Fines (`subTabFines`) via a segmented pill bar on one page with count badges.
 - **Focused Setting Pages**:
-  - Stack `8` (`SettingsView.qml`): Font family, font size (`10–24px`), and UI scale (`50%–150%`).
+  - Stack `8` (`SettingsView.qml`): Font family, font size (`10–24px`), UI scale (`50%–150%`), and Diagnostics card (`settingsDiagnosticsCard` -> `btnSettingsOpenLogFolder`).
   - Stack `2` (`LanServerSettingsView.qml`): Wraps `SettingsLanServerCard.qml` (`lanServerCard`).
   - Stack `4` (`BookTransferSettingsView.qml`): Wraps `DatabaseTransferCard.qml` (`bookTransferCard`).
   - Stack `3` (`StudentSyncView.qml`): Adds `btnExportStudentSnapshot` wired to `LibrarianAdminAdapter.exportStudentSnapshot` (`data/sync/export.py`) alongside Excel/Snapshot preview & sync.
+  - Stack `5` (`AuditLogView.qml`): Tabbed Activity Audit (`tabAuditLogs`) and System/Crash Logs (`tabSystemLogs` -> `SystemLogPanel.qml`).
 
 ### 2.8 LAN Server Status & Live Configuration (`SettingsLanServerCard.qml` & `LanServiceManager`)
 - **Persistence (`core/network/lan_server_config.py`)**: Stores `{enabled, port, discovery_port, token}` in `SMTE-LibrarianManagement/lan_server_config.json` (overridable via `LIBRARIAN_LAN_CONFIG_PATH`), falling back to defaults (`enabled=True`, `port=8765`, `discovery_port=8766`, `token="123456"`) on missing or corrupt JSON and normalizing out-of-range/bool ports or empty tokens.
@@ -113,4 +114,11 @@ apps/librarian_management_app/
 - Contract pinned in `tests/test_book_without_isbn.py`; checkbox lock behavior in `tests/test_ui_barcode_generator_fields.py::test_no_isbn_checkbox_locks_field`.
 - While the No-ISBN box is checked, the ISBN fields' `onTextChanged` handlers skip the `✗ ลืมเปลี่ยนภาษา` (forgot to switch language) detection and clear any active warning, so the sentinel `-` never trips it (add dialog + generator).
 - Labels on plain `CheckBox` controls were rendered at height 0 (invisible): `Typography.js` pinned `implicitHeight` baselines captured before layout settled (the startup `applyToTree` pass). `recordBaseHeight` now skips controls under 24px (the app's smallest stable control height) so template-sized controls (plain CheckBox, Slider) keep their live height bindings. Regression: `tests/test_ui_librarian.py::test_checkbox_labels_survive_startup_typography`.
+
+### 2.9 Crash, Qt/QML & System Diagnostics Logging
+- **Startup Bootstrap (`apps/librarian_management_app/main.py`)**: Calls `setup_app_logging("SMTE-LibrarianManagement")` (`core/shared/app_logging.py`) to configure rotating `app.log` (`1 MB`, `3` backups) and attach `core/shared/crash_hooks.py` (`faulthandler` -> `crash.log`, `sys.excepthook` & `threading.excepthook` -> `smte.crash`, with `sys.stderr is None` frozen-mode guard), then calls `install_qt_logging(engine)` before `engine.load(...)` to route `qInstallMessageHandler` and `QQmlEngine.warnings` to `smte.qt`.
+- **Exception & LAN Logging**:
+  - `main.py` and `LibrarianAdminAdapter` log fatal startup errors and adapter failures under `smte.librarian`.
+  - `core/network/lan_manager.py` and `core/network/lan_server.py` log under `smte.lan`, including unhandled HTTP `do_GET` / `do_POST` exceptions (returning HTTP `500` JSON `{"ok": false, "error": "Internal server error"}` with full traceback), malformed payloads, unauthorized requests, and server start/stop failures.
+- **Diagnostic Slots & In-App Viewer**: `LibrarianAdminAdapter` inherits `SettingsAdapterMixin` (`log_app_name = "SMTE-LibrarianManagement"`) exposing `getLogInfo()`, `getSystemLogs(maxLines=200, errorsOnly=False)`, and `openLogFolder()` (`core/shared/log_diagnostics.py`), powering `AuditLogView.qml` (`tabSystemLogs` / `SystemLogPanel`) and `SettingsView.qml` (`settingsDiagnosticsCard`).
 

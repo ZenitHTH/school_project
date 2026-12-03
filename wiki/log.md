@@ -585,3 +585,16 @@ All architectural updates, refactorings, and knowledge ingestions are tracked he
 - **Wrapped Circulation & Book Status Page (`CirculationAndStatusView.qml`, stack `1`)**: Unified `CirculationDeskView`, `ActiveLoansView`, and `FinesManagementView` into one segmented-tab page (`subTabDesk`, `subTabLoans`, `subTabFines`) with live count badges.
 - **Focused Setting Pages & Student Snapshot Export**: Split **Font Settings** (`SettingsView`, stack `8`), **LAN Server Settings** (`LanServerSettingsView`, stack `2`), **Database Export/Import** (`BookTransferSettingsView`, stack `4`), **Student Export/Import/Sync** (`StudentSyncView`, stack `3` + `LibrarianAdminAdapter.exportStudentSnapshot`), and **Audit Log** (`AuditLogView`, stack `5`).
 - Added `tests/test_ui_librarian_sidebar_redesign.py` and updated `wiki/apps/librarian-management-app.md` and `wiki/log.md`.
+
+## [2026-12-03] feat | Crash, Qt/QML & Error Logging Upgrade (`35ea98e`, `bee82c7`, `588c952`)
+- **Core Logging, Crash Hooks & Diagnostics (`35ea98e`)**:
+  - `core/shared/app_logging.py`: configures rotating `app.log` (`1 MB`, `3` backups) on `smte` and `apps`/`core`/`data` namespaces, guards `sys.stderr is None` in frozen builds, and adds `install_qt_logging(engine)` and `log_exception()`.
+  - `core/shared/crash_hooks.py`: adds `enable_faulthandler()` (`crash.log`), `install_exception_hooks()` (`sys.excepthook` & `threading.excepthook` -> `smte.crash`), `install_qt_message_handler()` (`qInstallMessageHandler`), and `connect_qml_engine_warnings()` (`QQmlEngine.warnings` -> `smte.qt`).
+  - `core/shared/log_diagnostics.py`: adds cross-platform `read_diagnostic_logs()` (`app.log` tail + `crash.log` excerpt), `get_log_paths()`, and `open_log_folder()` (`os.startfile` / `open` / `xdg-open` with `QDesktopServices` fallback).
+- **App Wiring, Diagnostic Slots & Adapter/LAN Logging (`bee82c7`)**:
+  - Wired `setup_app_logging` and `install_qt_logging(engine)` across `SMTE-LibrarianManagement`, `SMTE-StudentManagement`, and `SMTE-Booth` (`apps/*/main.py`).
+  - Extended `core/shared/settings_adapter_mixin.py` with `getLogInfo()`, `getSystemLogs(maxLines=200, errorsOnly=False)`, and `openLogFolder()`, setting `log_app_name` on `LibrarianAdminAdapter`, `StudentAdminAdapter`, and `BoothAdapter`.
+  - Added `smte.librarian`, `smte.student`, `smte.student.importer`, `smte.booth`, and `smte.lan` exception/warning logging, including HTTP `500` unhandled exception capture in `core/network/lan_server.py` (`do_GET` / `do_POST`).
+- **In-App System/Crash Log Viewer & Settings Diagnostics Card (`588c952`)**:
+  - `apps/common_qml/`: added `SystemLogPanel.qml` (`qmldir`, `crashAlertBanner` / `crashExcerptText`, `severityBadge`, `chkErrorsOnly`, `btnRefreshSystemLogs`, `btnOpenLogFolder`), integrated into tabbed `AuditLogView.qml` (`tabAuditLogs` / `tabSystemLogs`), and added `settingsDiagnosticsCard` (`settingsLogPathText`, `btnSettingsOpenLogFolder`) to `SettingsView.qml`.
+- **Verification & Wiki**: Added `tests/test_crash_logging.py`, `tests/test_app_logging_wiring.py`, and `tests/test_ui_system_logs.py` (full suite verified on `dev`: `548 passed in 60.01s`); updated `wiki/apps/common-qml.md`, `wiki/apps/booth-app.md`, `wiki/apps/librarian-management-app.md`, `wiki/apps/student-management-app.md`, and `wiki/log.md`.
