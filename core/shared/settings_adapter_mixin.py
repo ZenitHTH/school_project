@@ -2,6 +2,10 @@ import json
 import logging
 from typing import Any, Optional
 from core.shared.mock_qt import Slot, apply_qt_app_font
+from core.shared.result_guards import (
+    safe_slot_result,
+    safe_slot_void,
+)
 from core.shared.settings_service import SettingsService
 
 try:
@@ -31,29 +35,34 @@ class SettingsAdapterMixin:
         return active or getattr(self, "log_app_name", None)
 
     @Slot(str, int, float, result=str)
+    @safe_slot_result(logger_name="smte.adapter")
     def saveSettings(self, fontFamily: str, fontSize: int, uiScale: float) -> str:
         """Persist visual settings to disk."""
         res = self.settings_svc.save_settings(fontFamily, fontSize, uiScale)
         return json.dumps({"ok": res.ok, "data": res.data, "error": res.error})
 
     @Slot(result=str)
+    @safe_slot_result(logger_name="smte.adapter")
     def loadSettings(self) -> str:
         """Load visual settings from disk."""
         data = self.settings_svc.load_settings()
         return json.dumps({"ok": True, "data": data})
 
     @Slot(result=str)
+    @safe_slot_result(logger_name="smte.adapter")
     def resetSettings(self) -> str:
         """Reset visual settings to defaults on disk."""
         res = self.settings_svc.reset_settings()
         return json.dumps({"ok": res.ok, "data": res.data, "error": res.error})
 
     @Slot(str, int)
+    @safe_slot_void(logger_name="smte.adapter")
     def setAppFont(self, family: str, pixel_size: int) -> None:
         """Update application-level font family and pixel size."""
         apply_qt_app_font(family, pixel_size)
 
     @Slot(result=str)
+    @safe_slot_result(logger_name="smte.adapter")
     def getLogInfo(self) -> str:
         """Return JSON metadata and file paths for the active application logs."""
         try:
@@ -66,6 +75,7 @@ class SettingsAdapterMixin:
             return json.dumps({"ok": False, "data": {}, "error": str(exc)}, ensure_ascii=False)
 
     @Slot(int, bool, result=str)
+    @safe_slot_result(logger_name="smte.adapter")
     def getSystemLogs(self, max_lines: int = 200, errors_only: bool = False) -> str:
         """Return JSON diagnostic log entries and crash excerpt for the active app."""
         try:
@@ -84,6 +94,7 @@ class SettingsAdapterMixin:
             )
 
     @Slot(result=str)
+    @safe_slot_result(logger_name="smte.adapter")
     def openLogFolder(self) -> str:
         """Open the OS log directory for the active app and return JSON result."""
         try:

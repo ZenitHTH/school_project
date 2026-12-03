@@ -14,6 +14,12 @@ from core.network.booth_config import (
 from core.network.lan_client import BoothLanClient
 from core.network.lan_discovery import discover_librarian
 from core.shared.mock_qt import QObject, Slot, _sanitize_for_qml
+from core.shared.result_guards import (
+    safe_slot_bool,
+    safe_slot_dict,
+    safe_slot_list,
+    safe_slot_result,
+)
 from core.shared.settings_adapter_mixin import SettingsAdapterMixin
 from core.shared.settings_service import SettingsService
 from core.student.services.student_service import StudentService
@@ -86,6 +92,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
             self.client.close()
 
     @Slot(result=bool)
+    @safe_slot_bool(default=True, logger_name="smte.booth")
     def isDatabaseEmpty(self) -> bool:
         """Return True if students or books table has 0 records."""
         if self.client is not None:
@@ -100,6 +107,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
             return True
 
     @Slot(str, result=str)
+    @safe_slot_list(logger_name="smte.booth")
     def searchStudents(self, query: str) -> str:
         """Student self-identification lookup."""
         if self.client is not None:
@@ -107,6 +115,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
         return _dump_service_list(self.student_svc.search(query=query))  # type: ignore[union-attr]
 
     @Slot(result=str)
+    @safe_slot_list(logger_name="smte.booth")
     def listCategories(self) -> str:
         """List book categories sorted alphabetically."""
         if self.client is not None:
@@ -114,6 +123,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
         return _dump_service_list(self.catalog_svc.list_categories())  # type: ignore[union-attr]
 
     @Slot(str, int, int, int, result=str)
+    @safe_slot_list(logger_name="smte.booth")
     def searchBooks(
         self, query: str, category_id: int = 0, limit: int = 50, offset: int = 0
     ) -> str:
@@ -127,6 +137,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
         )
 
     @Slot(str, result=str)
+    @safe_slot_result(logger_name="smte.booth")
     def getCopyByBarcode(self, barcode: str) -> str:
         """Scan book barcode."""
         if self.client is not None:
@@ -135,6 +146,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
         return _format_res(res.ok, res.data, res.error)
 
     @Slot(int, str, result=str)
+    @safe_slot_result(logger_name="smte.booth")
     def checkout(self, student_id: int, barcode: str) -> str:
         """Self checkout."""
         if self.client is not None:
@@ -143,6 +155,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
         return _format_res(res.ok, res.data, res.error)
 
     @Slot(int, result=str)
+    @safe_slot_result(logger_name="smte.booth")
     def returnBook(self, loan_id: int) -> str:
         """Self return by loan ID."""
         if self.client is not None:
@@ -151,6 +164,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
         return _format_res(res.ok, res.data, res.error)
 
     @Slot(str, result=str)
+    @safe_slot_result(logger_name="smte.booth")
     def returnByBarcode(self, barcode: str) -> str:
         """Self return book by barcode."""
         if self.client is not None:
@@ -206,6 +220,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
         return probe_health
 
     @Slot(result=str)
+    @safe_slot_dict(logger_name="smte.booth")
     def getConnectionStatus(self) -> str:
         """Return JSON status for the active LAN or local DB connection."""
         if self.client is None:
@@ -229,6 +244,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
         return DEFAULT_BOOTH_TOKEN
 
     @Slot(str, int, str, result=str)
+    @safe_slot_dict(logger_name="smte.booth")
     def configureConnection(self, host: str, port: int, token: str) -> str:
         """Persist LAN settings (when config_path is set), swap client, and probe health."""
         cfg = _clean_conn_args(host, port, token, fallback_token=self._existing_token())
@@ -240,6 +256,7 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
         return self.getConnectionStatus()
 
     @Slot(result=str)
+    @safe_slot_result(logger_name="smte.booth")
     def discoverServer(self) -> str:
         """Broadcast UDP discovery for Librarian Management server."""
         found = self._call_discover_librarian()
