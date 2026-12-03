@@ -200,6 +200,7 @@ def test_settings_view_toggles_and_forwards_book_transfer_card(qapp):
         root.bookTransferImportRequested.connect(lambda p, mode: forwarded.append(("import", p, mode)))
 
         QMetaObject.invokeMethod(card, "acceptExportPath", Qt.DirectConnection, Q_ARG("QVariant", "file:///tmp/out.sqlite"))
+        QMetaObject.invokeMethod(card, "acceptExportPath", Qt.DirectConnection, Q_ARG("QVariant", "file:///tmp/no_ext_out"))
         QMetaObject.invokeMethod(card, "acceptImportPath", Qt.DirectConnection, Q_ARG("QVariant", "file:///tmp/in.sqlite"))
         QMetaObject.invokeMethod(card, "setPreviewResult", Qt.DirectConnection, Q_ARG("QVariant", {"ok": True, "data": {"new_books": 1}, "error": None}))
         card.findChild(QObject, "btnApplyImportDb").clicked.emit()
@@ -207,6 +208,7 @@ def test_settings_view_toggles_and_forwards_book_transfer_card(qapp):
 
         assert forwarded == [
             ("export", "file:///tmp/out.sqlite", "sqlite"),
+            ("export", "file:///tmp/no_ext_out.sqlite", "sqlite"),
             ("preview", "file:///tmp/in.sqlite", "merge"),
             ("import", "file:///tmp/in.sqlite", "merge"),
         ]

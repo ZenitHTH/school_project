@@ -248,6 +248,7 @@ Rectangle {
         objectName: "exportStudentDialog"
         title: "บันทึกไฟล์ส่งออกข้อมูลนักเรียน (.sqlite)"
         fileMode: FileDialog.SaveFile
+        defaultSuffix: "sqlite"
         nameFilters: ["SQLite Snapshot (*.sqlite *.db)", "All files (*)"]
         onAccepted: root.exportStudentSnapshotRequested(selectedFile.toString())
     }

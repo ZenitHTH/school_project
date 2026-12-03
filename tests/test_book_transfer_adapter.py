@@ -91,3 +91,27 @@ def test_librarian_adapter_book_transfer_rejects_bad_paths_and_symlinks(tmp_path
         assert json.loads(adapter.applyBooksImport(str(lib_db), "replace", "LIBRARIAN"))["ok"] is False
     finally:
         conn.close()
+
+
+def test_librarian_adapter_book_export_auto_appends_missing_extension(tmp_path):
+    lib_db = tmp_path / "lib.sqlite"
+    conn = get_connection(str(lib_db), pin="123456")
+    apply_migrations(conn)
+    adapter = LibrarianAdminAdapter(conn)
+    try:
+        sq_res = json.loads(adapter.exportBooksDatabase(str(tmp_path / "no_ext_books"), "sqlite", False))
+        assert sq_res["ok"] is True
+        assert sq_res["data"]["output_path"].endswith(".sqlite")
+        assert (tmp_path / "no_ext_books.sqlite").is_file()
+
+        xl_res = json.loads(adapter.exportBooksDatabase(str(tmp_path / "no_ext_books_xl"), "xlsx", False))
+        assert xl_res["ok"] is True
+        assert xl_res["data"]["output_path"].endswith(".xlsx")
+        assert (tmp_path / "no_ext_books_xl.xlsx").is_file()
+
+        snap_res = json.loads(adapter.exportStudentSnapshot(str(tmp_path / "no_ext_snap")))
+        assert snap_res["ok"] is True
+        assert snap_res["data"]["output_path"].endswith(".sqlite")
+        assert (tmp_path / "no_ext_snap.sqlite").is_file()
+    finally:
+        conn.close()

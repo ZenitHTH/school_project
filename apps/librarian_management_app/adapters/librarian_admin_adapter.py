@@ -90,6 +90,8 @@ def _validate_output_path(
     clean = normalize_file_path(raw_path)
     if not clean or "\x00" in clean:
         return None, None, "Invalid output file path."
+    if not os.path.islink(clean) and not os.path.isdir(clean) and not os.path.splitext(clean)[1] and allowed_exts:
+        clean = f"{clean}{allowed_exts[0]}"
     if os.path.splitext(clean)[1].lower() not in allowed_exts:
         return None, None, f"Unsupported output extension. Expected: {', '.join(allowed_exts)}"
     if os.path.islink(clean):

@@ -36,7 +36,13 @@ Rectangle {
     signal importRequested(string path, string mode)
 
     function acceptExportPath(fileUrlOrPath) {
-        exportRequested(String(fileUrlOrPath), selectedFormat)
+        var pathStr = String(fileUrlOrPath || "").trim()
+        if (!pathStr) return
+        var cleanBase = pathStr.split(/[\\/]/).pop()
+        if (cleanBase && cleanBase.indexOf(".") < 0) {
+            pathStr += (selectedFormat === "xlsx" ? ".xlsx" : ".sqlite")
+        }
+        exportRequested(pathStr, selectedFormat)
     }
 
     function acceptImportPath(fileUrlOrPath) {
@@ -104,6 +110,7 @@ Rectangle {
         id: exportFileDialog
         title: "บันทึกไฟล์ส่งออกฐานข้อมูล"
         fileMode: FileDialog.SaveFile
+        defaultSuffix: root.selectedFormat === "xlsx" ? "xlsx" : "sqlite"
         nameFilters: root.selectedFormat === "xlsx"
             ? ["Excel Workbook (*.xlsx)", "All files (*)"]
             : ["SQLite Database Bundle (*.sqlite *.db)", "All files (*)"]

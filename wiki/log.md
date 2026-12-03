@@ -616,3 +616,7 @@ All architectural updates, refactorings, and knowledge ingestions are tracked he
 - Diagnosed Linux v1.3.3 `app.log` launch failure (`Main.qml:6:1: "components": no such directory`) captured by the new `smte.qt` / `smte.librarian` crash hooks.
 - Added `('../apps/librarian_management_app/qml/components/*.qml', 'apps/librarian_management_app/qml/components')` to `packaging/librarian_management.spec` and added `test_pyinstaller_specs_bundle_all_qml_assets()` in `tests/test_spec_exclusions.py` verifying every `.qml`/`.js`/`qmldir` file across all 3 apps matches its spec's `datas` globs.
 - Updated `wiki/architecture/packaging.md` and `wiki/log.md`.
+
+## [2026-12-03] fix(export) | Auto-Append Missing Save Extension on Export
+- Diagnosed Linux v1.3.3 `app.log` `13:31–13:32` (`LibrarianAdminAdapter.exportBooksDatabase returned error: Unsupported output extension`): GTK/Qt `SaveFile` `FileDialog` returned extensionless paths when users omitted `.sqlite`/`.xlsx`.
+- Set `defaultSuffix` on `DatabaseTransferCard.qml` (`exportFileDialog`) and `StudentSyncView.qml` (`exportStudentDialog`), normalized extensionless `acceptExportPath` inputs in QML, and auto-appended `allowed_exts[0]` for extensionless non-dir/non-symlink paths in `_validate_output_path` (`librarian_admin_adapter.py`, `student_admin_adapter.py`) while keeping wrong extensions (`.txt`, `.sh`) rejected.
