@@ -19,6 +19,10 @@ Rectangle {
     property bool showLanClientCard: false
     property bool showBookTransferCard: false
     property bool _loadingSettings: false
+    property bool hasLogDiagnostics: false
+    property string diagnosticsLogDir: ""
+    property string diagnosticsStatus: ""
+    property bool diagnosticsStatusError: false
 
     signal settingsChanged()
     signal resetRequested()
@@ -137,7 +141,44 @@ Rectangle {
         if (adapter && adapter.setAppFont) adapter.setAppFont(activeFontFamily, px)
     }
 
-    Component.onCompleted: loadPersistedSettings()
+    Component.onCompleted: {
+        loadPersistedSettings()
+        loadLogDiagnostics()
+    }
+
+    function loadLogDiagnostics() {
+        var adapter = getActiveAdapter()
+        hasLogDiagnostics = !!(adapter && adapter.openLogFolder)
+        if (!adapter || !adapter.getLogInfo) return
+        try {
+            var raw = adapter.getLogInfo()
+            var res = typeof raw === "string" ? JSON.parse(raw) : raw
+            if (res && res.ok && res.data) {
+                diagnosticsLogDir = res.data.log_dir || res.data.app_log || ""
+            }
+        } catch (e) {
+            console.warn("Failed to load log info:", e)
+        }
+    }
+
+    function openSettingsLogFolder() {
+        var adapter = getActiveAdapter()
+        if (!adapter || !adapter.openLogFolder) return
+        try {
+            var raw = adapter.openLogFolder()
+            var res = typeof raw === "string" ? JSON.parse(raw) : raw
+            if (res && res.ok) {
+                diagnosticsStatusError = false
+                diagnosticsStatus = "✓ เปิดโฟลเดอร์ Log แล้ว" + (res.path ? (": " + res.path) : "")
+            } else {
+                diagnosticsStatusError = true
+                diagnosticsStatus = "✗ " + ((res && res.error) ? res.error : "ไม่สามารถเปิดโฟลเดอร์ Log ได้")
+            }
+        } catch (e) {
+            diagnosticsStatusError = true
+            diagnosticsStatus = "✗ ไม่สามารถเปิดโฟลเดอร์ Log ได้"
+        }
+    }
     onSettingsChanged: {
         if (_loadingSettings) return
         if (controlsCard.fontSizeSlider.pressed || controlsCard.scaleSlider.pressed) {
@@ -239,6 +280,75 @@ Rectangle {
                 onExportRequested: (path, fmt) => settingsRoot.bookTransferExportRequested(path, fmt)
                 onPreviewRequested: (path, mode) => settingsRoot.bookTransferPreviewRequested(path, mode)
                 onImportRequested: (path, mode) => settingsRoot.bookTransferImportRequested(path, mode)
+            }
+
+            Rectangle {
+                id: diagnosticsCard
+                objectName: "settingsDiagnosticsCard"
+                visible: settingsRoot.hasLogDiagnostics
+                Layout.fillWidth: true
+                color: Theme.surfaceWhite
+                radius: 10
+                border.color: Theme.borderSubtle
+                implicitHeight: visible ? Math.round(diagLayout.implicitHeight + 28) : 0
+                height: implicitHeight
+                clip: true
+
+                ColumnLayout {
+                    id: diagLayout
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 14
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 4
+
+                            Text {
+                                text: "บันทึกข้อผิดพลาดและไฟล์ Log (Diagnostics)"
+                                font.bold: true
+                                font.pixelSize: 14
+                                color: Theme.textStrong
+                                wrapMode: Text.Wrap
+                                Layout.fillWidth: true
+                            }
+
+                            Text {
+                                objectName: "settingsLogPathText"
+                                text: settingsRoot.diagnosticsLogDir ? ("โฟลเดอร์ Log: " + settingsRoot.diagnosticsLogDir) : "เปิดโฟลเดอร์ไฟล์บันทึกข้อผิดพลาดของระบบ"
+                                font.pixelSize: 12
+                                color: Theme.textMuted
+                                wrapMode: Text.WrapAnywhere
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        StyledButton {
+                            id: btnSettingsOpenLogFolder
+                            objectName: "btnSettingsOpenLogFolder"
+                            text: "เปิดโฟลเดอร์ Log"
+                            variant: StyledButton.Neutral
+                            onClicked: settingsRoot.openSettingsLogFolder()
+                        }
+                    }
+
+                    Text {
+                        objectName: "settingsDiagnosticsStatusText"
+                        visible: settingsRoot.diagnosticsStatus !== ""
+                        text: settingsRoot.diagnosticsStatus
+                        color: settingsRoot.diagnosticsStatusError ? Theme.errorDot : Theme.successDot
+                        font.pixelSize: 12
+                        font.bold: true
+                        wrapMode: Text.WrapAnywhere
+                        Layout.fillWidth: true
+                    }
+                }
             }
         }
     }
