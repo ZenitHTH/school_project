@@ -1,4 +1,5 @@
 import importlib.util
+import logging
 import os
 import sys
 
@@ -50,6 +51,14 @@ def run_cli_first_launch(adapter: StudentAdminAdapter) -> None:
 from data.paths import get_default_db_path
 from core.shared.app_logging import setup_app_logging
 
+try:
+    from core.shared.app_logging import install_qt_logging
+except ImportError:  # pragma: no cover - optional until crash-core lands
+    def install_qt_logging(engine=None) -> None:
+        return None
+
+logger = logging.getLogger("smte.student")
+
 
 def _run_cli_mode(conn, adapter: StudentAdminAdapter) -> None:
     if adapter.isFirstLaunch():
@@ -63,10 +72,19 @@ def _run_cli_mode(conn, adapter: StudentAdminAdapter) -> None:
     conn.close()
 
 
-def _run_gui_mode(conn, adapter: StudentAdminAdapter) -> int:
-    setup_linux_runtime_env()
+def _resolve_qml_paths():
+    if getattr(sys, "frozen", False):
+        common_dir = os.path.join(sys._MEIPASS, "apps", "common_qml")
+        qml_dir = os.path.join(sys._MEIPASS, "apps", "student_management_app", "qml")
+    else:
+        base = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+        common_dir = os.path.join(base, "common_qml")
+        qml_dir = os.path.join(os.path.dirname(__file__), "qml")
+    return common_dir, os.path.join(qml_dir, "Main.qml")
+
+
+def _create_qt_app():
     from PySide6.QtGui import QGuiApplication
-    from PySide6.QtQml import QQmlApplicationEngine
     from PySide6.QtQuickControls2 import QQuickStyle
     from core.shared.mock_qt import apply_app_icon, register_startup_fonts
 
@@ -75,22 +93,29 @@ def _run_gui_mode(conn, adapter: StudentAdminAdapter) -> int:
     app.setApplicationVersion(APP_VERSION)
     apply_app_icon(app, "studentmanagement")
     register_startup_fonts()
+    return app
+
+
+def _run_gui_mode(conn, adapter: StudentAdminAdapter) -> int:
+    setup_linux_runtime_env()
+    from PySide6.QtQml import QQmlApplicationEngine
+
+    app = _create_qt_app()
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("studentAdmin", adapter)
     engine.rootContext().setContextProperty("searchStudents", adapter.searchStudents)
-    base = sys._MEIPASS if getattr(sys, "frozen", False) else os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    common_dir = os.path.join(base, "apps", "common_qml") if getattr(sys, "frozen", False) else os.path.join(base, "common_qml")
-    qml_dir = os.path.join(base, "apps", "student_management_app", "qml") if getattr(sys, "frozen", False) else os.path.join(os.path.dirname(__file__), "qml")
+    common_dir, qml_file = _resolve_qml_paths()
     engine.addImportPath(common_dir)
     engine.addImportPath(os.path.dirname(common_dir))
-    engine.load(os.path.join(qml_dir, "Main.qml"))
+    install_qt_logging(engine)
+    engine.load(qml_file)
     if not engine.rootObjects():
+        logger.critical("Failed to load QML root object from %s", qml_file)
         return -1
     return app.exec()
 
 
-def main():
-    setup_app_logging("SMTE-StudentManagement")
+def _launch_app() -> None:
     default_path = str(get_default_db_path("SMTE-StudentManagement", "student.sqlite"))
     db_path = os.environ.get("STUDENT_DB_PATH", default_path)
     pin = os.environ.get("STUDENT_DB_PIN", "123456")
@@ -104,6 +129,17 @@ def main():
         sys.exit(_run_gui_mode(conn, adapter))
     finally:
         conn.close()
+
+
+def main():
+    setup_app_logging("SMTE-StudentManagement")
+    try:
+        _launch_app()
+    except SystemExit:
+        raise
+    except Exception:
+        logger.critical("Unhandled fatal error in Student Management main", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 import os
 import json
+import logging
 import sqlite3
 import datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -23,14 +24,17 @@ from apps.student_management_app.adapters.roster_import_helper import (
 )
 
 
+logger = logging.getLogger("smte.student")
+
+
 def _active_db_realpath(conn: sqlite3.Connection) -> Optional[str]:
     """Return canonical path of the main file-backed SQLite database, or None if in-memory."""
     try:
         for _seq, name, db_file in conn.execute("PRAGMA database_list;").fetchall():
             if name == "main" and db_file:
                 return os.path.realpath(db_file)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Failed to resolve active DB realpath: %s", exc)
     return None
 
 
@@ -96,6 +100,8 @@ def _default_snapshot_output_path() -> str:
 class StudentAdminAdapter(QObject, SettingsAdapterMixin):
     """Bridge between PySide6/QML and core services for Student Management App."""
 
+    log_app_name = "SMTE-StudentManagement"
+
     def __init__(self, conn: sqlite3.Connection, settings_service: Optional[SettingsService] = None):
         super().__init__()
         self.conn = conn
@@ -115,7 +121,8 @@ class StudentAdminAdapter(QObject, SettingsAdapterMixin):
             cur.execute("SELECT value FROM sync_state WHERE key = 'first_launch_done';")
             row = cur.fetchone()
             return row is None or row[0] != "1"
-        except Exception:
+        except Exception as exc:
+            logger.exception("isFirstLaunch check failed: %s", exc)
             return False
 
     @Slot(str, result=str)
@@ -135,6 +142,7 @@ class StudentAdminAdapter(QObject, SettingsAdapterMixin):
             )
             return json.dumps({"ok": True, "message": "Initialized blank database successfully."})
         except Exception as e:
+            logger.exception("Failed to initialize blank student database: %s", e)
             return json.dumps({"ok": False, "error": str(e)})
 
     @Slot(str, int, result=str)
@@ -198,6 +206,8 @@ class StudentAdminAdapter(QObject, SettingsAdapterMixin):
         if err or not real_path or not normalized:
             return json.dumps({"ok": False, "error": err or "Invalid snapshot output path.", "data": None})
         res = export_snapshot(self.conn, real_path, actor=actor)
+        if not res.ok:
+            logger.warning("Snapshot export failed (%s): %s", real_path, res.error)
         data = dict(res.data) if res.ok and isinstance(res.data, dict) else res.data
         if res.ok and isinstance(data, dict):
             data["output_path"] = normalized
@@ -225,7 +235,8 @@ class StudentAdminAdapter(QObject, SettingsAdapterMixin):
         try:
             st = os.stat(clean_path)
             return (clean_path, st.st_mtime_ns, st.st_size, self.conn.total_changes)
-        except OSError:
+        except OSError as exc:
+            logger.debug("Unable to stat xlsx path %s: %s", clean_path, exc)
             return None
 
     @Slot(str, result=str)
@@ -261,8 +272,11 @@ class StudentAdminAdapter(QObject, SettingsAdapterMixin):
             diff_res = calculate_xlsx_diff(self.conn, clean_path)
         self._diff_cache = None
         if not diff_res.ok:
+            logger.warning("Xlsx diff preview failed (%s): %s", clean_path, diff_res.error)
             return json.dumps({"ok": False, "error": diff_res.error, "warnings": diff_res.warnings})
         res = apply_xlsx_diff(self.conn, diff_res.data, academic_year, semester, actor=actor)
+        if not res.ok:
+            logger.warning("Xlsx diff apply failed (%s): %s", clean_path, res.error)
         return json.dumps({"ok": res.ok, "error": res.error, "data": res.data, "warnings": res.warnings})
 
     @Slot(result=str)

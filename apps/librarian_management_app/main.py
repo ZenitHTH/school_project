@@ -1,4 +1,5 @@
 import importlib.util
+import logging
 import os
 import sys
 
@@ -55,6 +56,14 @@ def run_cli_first_launch(adapter: LibrarianAdminAdapter) -> None:
 from data.paths import get_default_db_path
 from core.shared.app_logging import setup_app_logging
 
+try:
+    from core.shared.app_logging import install_qt_logging
+except ImportError:  # pragma: no cover - optional until crash-core lands
+    def install_qt_logging(engine=None) -> None:
+        return None
+
+logger = logging.getLogger("smte.librarian")
+
 
 def _start_lan_services(
     conn, db_lock: Optional[threading.Lock] = None
@@ -73,8 +82,8 @@ def _stop_lan_services(
         if svc is not None:
             try:
                 svc.stop()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to stop LAN service %s: %s", type(svc).__name__, exc)
 
 
 def _run_cli_mode(conn) -> None:
@@ -143,9 +152,12 @@ def _run_gui_mode(conn) -> int:
     engine, qml_file = _create_qml_engine(adapter)
     exit_code = -1
     try:
+        install_qt_logging(engine)
         engine.load(qml_file)
         if engine.rootObjects():
             exit_code = app.exec()
+        else:
+            logger.critical("Failed to load QML root object from %s", qml_file)
     finally:
         lan_manager.stop()
         conn.close()
@@ -154,17 +166,23 @@ def _run_gui_mode(conn) -> int:
 
 def main():
     setup_app_logging("SMTE-LibrarianManagement")
-    default_path = str(get_default_db_path("SMTE-LibrarianManagement", "library.sqlite"))
-    db_path = os.environ.get("LIBRARY_DB_PATH", default_path)
-    pin = os.environ.get("LIBRARY_DB_PIN", "123456")
-    is_cli = "--cli" in sys.argv or not HAVE_QT
+    try:
+        default_path = str(get_default_db_path("SMTE-LibrarianManagement", "library.sqlite"))
+        db_path = os.environ.get("LIBRARY_DB_PATH", default_path)
+        pin = os.environ.get("LIBRARY_DB_PIN", "123456")
+        is_cli = "--cli" in sys.argv or not HAVE_QT
 
-    conn = get_connection(db_path, pin=pin, check_same_thread=is_cli)
-    apply_migrations(conn, db_path=db_path)
-    if is_cli:
-        _run_cli_mode(conn)
-        return
-    sys.exit(_run_gui_mode(conn))
+        conn = get_connection(db_path, pin=pin, check_same_thread=is_cli)
+        apply_migrations(conn, db_path=db_path)
+        if is_cli:
+            _run_cli_mode(conn)
+            return
+        sys.exit(_run_gui_mode(conn))
+    except SystemExit:
+        raise
+    except Exception:
+        logger.critical("Unhandled fatal error in Librarian Management main", exc_info=True)
+        raise
 
 
 if __name__ == "__main__":

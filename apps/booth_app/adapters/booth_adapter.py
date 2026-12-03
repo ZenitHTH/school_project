@@ -2,6 +2,7 @@
 
 import inspect
 import json
+import logging
 import sqlite3
 from typing import Any, Dict, Optional
 
@@ -18,6 +19,9 @@ from core.shared.settings_service import SettingsService
 from core.student.services.student_service import StudentService
 
 
+logger = logging.getLogger("smte.booth")
+
+
 def _format_res(ok: bool, data: Any, error: Optional[str]) -> str:
     clean = _sanitize_for_qml(data) if ok else {}
     return json.dumps({"ok": bool(ok), "data": clean, "error": error})
@@ -32,6 +36,8 @@ def _dump_list(data: Any) -> str:
 
 
 def _dump_service_list(res: Any) -> str:
+    if not res.ok:
+        logger.warning("Booth local service query failed: %s", res.error)
     return _dump_list(res.data if res.ok else [])
 
 
@@ -53,6 +59,8 @@ def _clean_conn_args(
 
 class BoothAdapter(QObject, SettingsAdapterMixin):
     """Bridge for self-service checkout kiosk (supports LAN client or local SQLite)."""
+
+    log_app_name = "SMTE-Booth"
 
     def __init__(
         self,
@@ -87,7 +95,8 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
             st_count = cur.execute("SELECT COUNT(*) FROM students;").fetchone()[0]
             bk_count = cur.execute("SELECT COUNT(*) FROM books;").fetchone()[0]
             return st_count == 0 or bk_count == 0
-        except Exception:
+        except Exception as exc:
+            logger.exception("isDatabaseEmpty check failed: %s", exc)
             return True
 
     @Slot(str, result=str)
@@ -168,8 +177,8 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
                 kwargs["timeout"] = timeout
             if has_varkw or "token" in params:
                 kwargs["token"] = self._existing_token()
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            logger.debug("Failed to inspect discover_librarian signature: %s", exc)
         return discover_librarian(**kwargs)
 
     def _try_rediscover(self) -> Optional[Dict[str, Any]]:
@@ -183,6 +192,10 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
         probe = BoothLanClient(host=new_host, port=new_port, token=token)
         probe_health = probe.health()
         if not probe_health.get("ok"):
+            logger.warning(
+                "LAN discovery found %s:%s but health probe failed: %s",
+                new_host, new_port, probe_health.get("error"),
+            )
             probe.close()
             return None
         if self.client is not None:
@@ -203,6 +216,8 @@ class BoothAdapter(QObject, SettingsAdapterMixin):
             health = self._try_rediscover() or health
         ok = bool(health.get("ok", False))
         err = "" if ok else str(health.get("error") or "Unable to reach server")
+        if not ok:
+            logger.warning("Booth LAN connection unavailable (%s:%s): %s", self.client.host, self.client.port, err)
         payload = {"connected": ok, "host": self.client.host, "port": self.client.port, "mode": "lan", "error": err}
         return json.dumps(_sanitize_for_qml(payload))
 

@@ -1,5 +1,6 @@
 """Lifecycle and live configuration manager for Librarian LAN services."""
 
+import logging
 import os
 import threading
 from typing import Any, Dict, Optional
@@ -11,6 +12,8 @@ from core.network.lan_server_config import (
     load_lan_server_config,
     save_lan_server_config,
 )
+
+logger = logging.getLogger("smte.lan")
 
 
 def _parse_port(raw: Optional[str], default: int) -> int:
@@ -56,8 +59,8 @@ def _safe_stop(svc: Optional[Any]) -> None:
     if svc is not None:
         try:
             svc.stop()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Ignoring error stopping %s: %s", type(svc).__name__, exc)
 
 
 class LanServiceManager:
@@ -106,6 +109,12 @@ class LanServiceManager:
     def _fail_start(
         self, exc: OSError, server: Optional[Any] = None, responder: Optional[Any] = None
     ) -> bool:
+        logger.error(
+            "Failed to start LAN services (http=%s, discovery=%s): %s",
+            self.config.get("port"),
+            self.config.get("discovery_port"),
+            exc,
+        )
         _safe_stop(responder)
         _safe_stop(server)
         self.lan_server = None
@@ -125,6 +134,11 @@ class LanServiceManager:
             return self._fail_start(exc, server=server, responder=responder)
         self.lan_server = server
         self.discovery_responder = responder
+        logger.info(
+            "LAN services started (http=%s, discovery=%s)",
+            server.port,
+            responder.discovery_port,
+        )
         return True
 
     def start(self) -> bool:
@@ -174,6 +188,7 @@ class LanServiceManager:
         """Validate, save, and live-restart LAN services without leaving partial state."""
         err = _validate_gui_config(port, discovery_port, token)
         if err:
+            logger.warning("Rejected invalid LAN config: %s", err)
             return {**self.status_dict(), "ok": False, "error": err}
         new_cfg = {
             "enabled": bool(enabled), "port": int(port),

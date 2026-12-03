@@ -1,5 +1,6 @@
 import os
 import json
+import logging
 import sqlite3
 import datetime
 import tempfile
@@ -31,6 +32,9 @@ from data.sync.apply import apply_sync
 from data.sync.export import export_snapshot
 
 
+logger = logging.getLogger("smte.librarian")
+
+
 class _IsbnWorkerSignals(QObject):
     done = Signal(str, object)
 
@@ -41,8 +45,8 @@ def _active_db_realpath(conn: sqlite3.Connection) -> Optional[str]:
         for _seq, name, db_file in conn.execute("PRAGMA database_list;").fetchall():
             if name == "main" and db_file:
                 return os.path.realpath(db_file)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Failed to resolve active DB realpath: %s", exc)
     return None
 
 
@@ -100,6 +104,8 @@ def _validate_output_path(
 class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
     """Bridge between PySide6/QML and core services for Librarian Management App."""
 
+    log_app_name = "SMTE-LibrarianManagement"
+
     isbnLookupStarted = Signal()
     isbnLookupCompleted = Signal(str)
     chulabookCheckStarted = Signal()
@@ -143,7 +149,8 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             cur.execute("SELECT value FROM sync_state WHERE key = 'library_first_launch_done';")
             row = cur.fetchone()
             return row is None or row[0] != "1"
-        except Exception:
+        except Exception as exc:
+            logger.exception("isFirstLaunch check failed: %s", exc)
             return False
 
     @Slot(str, result=str)
@@ -162,6 +169,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             )
             return json.dumps({"ok": True, "message": "Initialized blank library database successfully."})
         except Exception as e:
+            logger.exception("Failed to initialize blank library database: %s", e)
             return json.dumps({"ok": False, "error": str(e)})
 
     @Slot(str, str, result=str)
@@ -202,8 +210,8 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
                 (now,)
             )
             self.conn.commit()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to mark library_first_launch_done: %s", exc)
 
     @Slot(str, result=str)
     def searchStudents(self, query: str) -> str:
@@ -355,11 +363,12 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             export_label_sheet_pdf(items, real_path)
             return json.dumps({"ok": True, "data": {"output_path": normalized}})
         except Exception as e:
+            logger.exception("Failed to export labels PDF: %s", e)
             if created_temp and temp_path and os.path.exists(temp_path):
                 try:
                     os.unlink(temp_path)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.warning("Failed to clean up temp PDF %s: %s", temp_path, exc)
             return json.dumps({"ok": False, "error": str(e)})
 
     @Slot(str, result=bool)
@@ -398,6 +407,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             barcodes = [format_barcode(target_id, seq) for seq in range(start_seq, start_seq + count)]
             return json.dumps({"ok": True, "target_book_id": target_id, "barcodes": barcodes})
         except Exception as e:
+            logger.exception("Failed to preview barcodes for book_id=%s: %s", book_id, e)
             return json.dumps({"ok": False, "error": str(e), "barcodes": []})
 
     @Slot(result=str)
@@ -408,7 +418,8 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             cur.execute("SELECT category_id, name FROM categories ORDER BY category_id;")
             cats = [{"category_id": r[0], "name": r[1]} for r in cur.fetchall()]
             return json.dumps(cats)
-        except Exception:
+        except Exception as exc:
+            logger.exception("Failed to load categories: %s", exc)
             return json.dumps([])
 
     @Slot(int, str, str, result=str)
@@ -520,6 +531,8 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
 
     @staticmethod
     def _serialize_sync_result(res: Any) -> str:
+        if not res.ok:
+            logger.warning("Librarian student sync failed: %s", res.error)
         payload = {
             "ok": bool(res.ok),
             "error": res.error,
@@ -716,7 +729,8 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             def run(self) -> None:
                 try:
                     remote = fetch_remote_providers(self.target_isbn, timeout=self.timeout)
-                except Exception:
+                except Exception as exc:
+                    logger.warning("Async ISBN lookup failed for %s: %s", self.target_isbn, exc)
                     remote = None
                 self.signals.done.emit(self.target_isbn, remote)
 
@@ -729,8 +743,8 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             if remote:
                 try:
                     self.isbn_svc._save_metadata(remote)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Failed to cache ISBN metadata for %s: %s", done_isbn, exc)
                 payload = json.dumps({"ok": True, "error": None, "data": _sanitize_for_qml(remote)})
             else:
                 payload = json.dumps({"ok": False, "error": "cannot fetch data", "data": None})
@@ -794,6 +808,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         try:
             return json.dumps(self._ensure_lan_manager().status_dict())
         except Exception as exc:
+            logger.exception("Failed to read LAN config: %s", exc)
             return json.dumps({"ok": False, "error": str(exc)})
 
     @Slot(bool, int, int, str, result=str)
@@ -807,6 +822,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             self.lan_server = mgr.lan_server
             return json.dumps(result)
         except Exception as exc:
+            logger.exception("Failed to save and apply LAN config: %s", exc)
             return json.dumps({"ok": False, "error": str(exc)})
 
     def _active_db_realpath(self) -> Optional[str]:
@@ -815,6 +831,8 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
 
     @staticmethod
     def _serialize_transfer_result(res: Any) -> str:
+        if not res.ok:
+            logger.warning("Librarian DB transfer failed: %s", res.error)
         payload = {
             "ok": bool(res.ok),
             "error": res.error,

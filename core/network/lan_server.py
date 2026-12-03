@@ -2,6 +2,7 @@
 
 import hmac
 import json
+import logging
 import socket
 import sqlite3
 import threading
@@ -18,6 +19,7 @@ from core.student.services.student_service import StudentService
 
 
 _MAX_BODY_BYTES = 65536
+logger = logging.getLogger("smte.lan")
 
 
 def _is_int(val: Any) -> bool:
@@ -45,6 +47,8 @@ def _res_payload(res: Any) -> Dict[str, Any]:
 
 
 def _list_payload(res: Any) -> Dict[str, Any]:
+    if not res.ok:
+        logger.warning("LAN list query failed: %s", res.error)
     return {"ok": True, "data": _sanitize_for_qml(res.data) if res.ok else []}
 
 
@@ -76,6 +80,7 @@ class _LanRequestHandler(BaseHTTPRequestHandler):
         token = self.headers.get("X-Booth-Token", "")
         if hmac.compare_digest(token, self.server.ctx.token):  # type: ignore[attr-defined]
             return True
+        logger.warning("Unauthorized LAN request to %s", self.path)
         self._send_json(401, {"ok": False, "error": "Unauthorized"})
         return False
 
@@ -83,20 +88,21 @@ class _LanRequestHandler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
+            logger.warning("LAN request with invalid Content-Length on %s", self.path)
             return None, "Invalid Content-Length", 400
         if length < 0 or length > _MAX_BODY_BYTES:
+            logger.warning("LAN request payload too large (%s bytes) on %s", length, self.path)
             return None, f"Payload too large (max {_MAX_BODY_BYTES} bytes)", 413
         if length == 0:
             return None, "Empty request body", 400
         try:
             data = json.loads(self.rfile.read(length).decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            logger.warning("Malformed JSON payload on %s: %s", self.path, exc)
             return None, "Malformed JSON payload", 400
         return (data, None, 200) if isinstance(data, dict) else (None, "JSON body must be an object", 400)
 
-    def do_GET(self) -> None:
-        if not self._check_auth():
-            return
+    def _handle_get(self) -> None:
         parsed, ctx = urlsplit(self.path), self.server.ctx  # type: ignore[attr-defined]
         qs = parse_qs(parsed.query)
         if parsed.path == "/api/health":
@@ -117,9 +123,7 @@ class _LanRequestHandler(BaseHTTPRequestHandler):
         else:
             self._send_json(404, {"ok": False, "error": "Not found"})
 
-    def do_POST(self) -> None:
-        if not self._check_auth():
-            return
+    def _handle_post(self) -> None:
         path = urlsplit(self.path).path
         if path not in ("/api/checkout", "/api/return"):
             self._send_json(404, {"ok": False, "error": "Not found"})
@@ -131,6 +135,24 @@ class _LanRequestHandler(BaseHTTPRequestHandler):
         ctx = self.server.ctx  # type: ignore[attr-defined]
         status, payload = ctx.handle_checkout(body) if path == "/api/checkout" else ctx.handle_return(body)
         self._send_json(status, payload)
+
+    def do_GET(self) -> None:
+        if not self._check_auth():
+            return
+        try:
+            self._handle_get()
+        except Exception as exc:
+            logger.exception("Unhandled error in LAN GET %s: %s", self.path, exc)
+            self._send_json(500, {"ok": False, "error": "Internal server error"})
+
+    def do_POST(self) -> None:
+        if not self._check_auth():
+            return
+        try:
+            self._handle_post()
+        except Exception as exc:
+            logger.exception("Unhandled error in LAN POST %s: %s", self.path, exc)
+            self._send_json(500, {"ok": False, "error": "Internal server error"})
 
 
 class BoothLanServer:
@@ -172,7 +194,8 @@ class BoothLanServer:
         try:
             sock.connect(("10.255.255.255", 1))
             return sock.getsockname()[0]
-        except OSError:
+        except OSError as exc:
+            logger.debug("Unable to determine LAN IP via UDP probe: %s", exc)
             return "127.0.0.1"
         finally:
             sock.close()
@@ -184,7 +207,8 @@ class BoothLanServer:
                 has_students = cur.execute("SELECT EXISTS(SELECT 1 FROM students)").fetchone()[0]
                 has_books = cur.execute("SELECT EXISTS(SELECT 1 FROM books)").fetchone()[0]
                 empty = (has_students == 0 or has_books == 0)
-            except Exception:
+            except Exception as exc:
+                logger.exception("LAN health check DB query failed: %s", exc)
                 empty = True
         return {"ok": True, "empty": empty, "version": APP_VERSION}
 
