@@ -7,7 +7,8 @@ This wiki synthesizes all architecture, database schemas, core business logic, U
 
 ## 🏛️ Architecture & System Overview
 - [[wiki/architecture/overview|System Architecture & Topology]] — High-level layout of Student Management, Librarian Management, and Kiosk Booth apps with air-gapped sync.
-- [[wiki/architecture/result-type|Rust-Style Result Type]] — Generic `Result[T, E]` return system with warnings, unwrap combinators, and backward-compatible serialization.
+- [[wiki/architecture/result-type|Rust-Style Result Type & Crash Guards]] — Generic `Result[T, E]`, `@catch_result` service guards, and `@safe_slot_*` Qt boundaries.
+- [[wiki/architecture/logging-and-diagnostics|Logging, Crash Capture & System Diagnostics]] — Rotating `app.log`, `crash.log` (`faulthandler`), Qt/QML hooks, `smte.*` namespaces, and `SystemLogPanel` diagnostics.
 - [[wiki/architecture/packaging|Cross-Platform Packaging & GitHub Actions]] — PyInstaller specs, frozen `sys._MEIPASS` asset resolution, and multi-OS desktop build configs.
 
 ---
@@ -28,7 +29,7 @@ This wiki synthesizes all architecture, database schemas, core business logic, U
 ---
 
 ## 🖥️ Applications & QML UI Layer
-- [[wiki/apps/common-qml|Common QML Components Library]] — Shared components: `StyledSearchField`, `StyledTextInput`, `StyledButton`, `StyledComboBox`, `StyledDialog`, `PaginationBar`, `AuditLogView`, `ActionFeedbackBanner`, `FirstLaunchDialog`, `SettingsView` (+ `SettingsLanServerCard`, `SettingsLanClientCard`), `Theme.js`, `Typography.js`, and `BundledFonts`.
+- [[wiki/apps/common-qml|Common QML Components Library]] — Shared components: `StyledSearchField`, `StyledTextInput`, `StyledButton`, `StyledComboBox`, `StyledDialog`, `PaginationBar`, `AuditLogView`, `SystemLogPanel`, `ActionFeedbackBanner`, `FirstLaunchDialog`, `SettingsView` (+ `SettingsLanServerCard`, `SettingsLanClientCard`), `Theme.js`, `Typography.js`, and `BundledFonts`.
 - [[wiki/apps/student-management-app|Student Management App]] — Modular views (`StudentSearchView`, `StudentDetailView`, `ExcelImportView`), action dialogs, `SettingsView`, and admin adapter.
 - [[wiki/apps/librarian-management-app|Librarian Management App]] — Modular catalog, circulation desk, plain-paper barcode PDF generator with Thai/ASCII titles, `BoothLanServer`/`LanServiceManager` host, and live `SettingsView` LAN config.
 - [[wiki/apps/booth-app|Self-Service Kiosk Booth App]] — Thin LAN client (`BoothLanClient` + UDP auto-discovery/reconnect) with touch-friendly scanner UI, `LanSettingsDialog`, and `SettingsView` Connect & Switch Server page.

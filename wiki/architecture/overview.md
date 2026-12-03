@@ -42,9 +42,9 @@ graph TD
 ┌────────────────────────────▼─────────────────────────────┐
 │                     UI Adapters Layer                    │
 │  - StudentAdminAdapter, LibrarianAdminAdapter, BoothAdapter│
-│  - Serialization to JSON & _sanitize_for_qml             │
+│  - @safe_slot_* crash guards, JSON & _sanitize_for_qml   │
 └────────────────────────────┬─────────────────────────────┘
-                             │ Returns Result[T, E]
+                             │ Returns Result[T, E] (@catch_result)
 ┌────────────────────────────▼─────────────────────────────┐
 │                    Core Services & Network                 │
 │  - StudentService, EnrollmentService                     │
@@ -65,5 +65,5 @@ graph TD
 ## 3. Key Design Principles
 1. **Single Source of Truth**: Student master data originates in Student Management and syncs to Library via snapshot diffs.
 2. **Crash-Proof QML**: Adapters sanitize all database rows with `_sanitize_for_qml` to prevent null-role crashes and undefined type mismatches in QML bindings.
-3. **Rust-Style `Result[T, E]`**: Business logic never throws unhandled exceptions; operations return `Ok(data)` or `Err(error)` with optional warnings.
+3. **Rust-Style `Result[T, E]` & Crash Guards**: Public `Result` service functions use `@catch_result` (55/55) and Qt adapter `@Slot`s use `@safe_slot_*` (85/85) via `core/shared/result_guards.py` alongside `app.log`/`crash.log`/Qt message hooks (`core/shared/app_logging.py`, `crash_hooks.py`).
 4. **Offline-First & Air-Gapped**: Core registry, circulation, and student sync work 100% offline with zero cloud dependencies; optional remote ISBN metadata providers fail softly when offline.

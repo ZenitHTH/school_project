@@ -1,7 +1,7 @@
 # Student & Enrollment Services (`core/student/services/`)
 
 ## 1. Overview
-The Student domain is the authoritative source of truth for student records, enrollment history, and status lifecycles across the entire system.
+The Student domain is the authoritative source of truth for student records, enrollment history, and status lifecycles across the entire system. All public `Result`-returning methods across `StudentService`, `EnrollmentService`, and `student_sync_service` are protected by `@catch_result` (`core/shared/result_guards.py`), converting unexpected exceptions into logged `Err` results.
 
 ---
 
