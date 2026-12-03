@@ -1,26 +1,17 @@
-"""
-build_db.py — converts raw school-roster xlsx into SQLite tables.
-Can be run standalone or imported as a service module.
-"""
+"""build_db.py — converts raw school-roster xlsx into SQLite tables."""
 import sqlite3
 import sys
-from typing import Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from core.importers.roster_parser import (
-    FEMALE_PREFIXES,
-    GRADE_SHEETS,
-    MALE_PREFIXES,
-    PREFIXES,
-    SEM_RE,
-    TITLE_RE,
-    YEAR_RE,
-    clean,
-    col as _col,
-    iter_grade_rows,
-    normalize_date,
-    split_name,
-    to_int,
+from core.importers.aux_sheet_parser import (
+    extract_leave, extract_retentions, extract_room_changes,
+    extract_transfers_in, extract_transfers_out,
 )
+from core.importers.roster_parser import (
+    FEMALE_PREFIXES, GRADE_SHEETS, MALE_PREFIXES, PREFIXES, SEM_RE, TITLE_RE, YEAR_RE,
+    clean, clean_national_id, iter_grade_rows, normalize_date, split_name, to_int,
+)
+from core.importers.snapshot_extractor import extract_workbook_snapshot
 from core.shared.result import Result
 
 __all__ = [
@@ -29,26 +20,21 @@ __all__ = [
     "normalize_date", "to_int", "upsert_student", "parse_grade_sheet",
     "parse_transfers_out", "parse_transfers_in", "parse_room_changes",
     "parse_leave", "parse_retentions_69", "parse_retentions_68",
-    "parse_repeat_room", "import_roster",
+    "parse_repeat_room", "extract_workbook_snapshot", "import_roster",
 ]
+_TABLES = ("retentions", "leave_of_absence", "transfers_in", "transfers_out", "room_changes", "enrollments", "students")
 
 
-def upsert_student(cur, student_id, national_id, raw_name):
+def upsert_student(cur, student_id, national_id, raw_name, overwrite_name: bool = True):
     if student_id is None or not raw_name:
         return
     prefix, first, last, full, gender = split_name(raw_name)
+    nid = clean_national_id(national_id)
+    update_name = ", prefix=excluded.prefix, first_name=excluded.first_name, last_name=excluded.last_name, full_name=excluded.full_name, gender=excluded.gender" if overwrite_name else ""
     cur.execute(
-        """
-        INSERT INTO students (student_id, national_id, prefix, first_name, last_name, full_name, gender)
-        VALUES (?,?,?,?,?,?,?)
-        ON CONFLICT(student_id) DO UPDATE SET
-            national_id=COALESCE(excluded.national_id, students.national_id),
-            prefix=excluded.prefix, first_name=excluded.first_name,
-            last_name=excluded.last_name, full_name=excluded.full_name,
-            gender=excluded.gender
-        """,
-        (student_id, clean(str(national_id)) if national_id is not None else None,
-         prefix, first, last, full, gender),
+        f"INSERT INTO students (student_id, national_id, prefix, first_name, last_name, full_name, gender) VALUES (?,?,?,?,?,?,?) "
+        f"ON CONFLICT(student_id) DO UPDATE SET national_id=COALESCE(excluded.national_id, students.national_id){update_name}",
+        (student_id, nid, prefix, first, last, full, gender),
     )
 
 
@@ -57,132 +43,89 @@ def parse_grade_sheet(ws, cur):
         upsert_student(cur, r["student_id"], r["national_id"], r["full_name"])
         if r["student_id"] and r["grade_level"] and r["room"]:
             cur.execute(
-                """INSERT OR IGNORE INTO enrollments
-                   (student_id, academic_year, semester, grade_level, room, track, seq_no)
-                   VALUES (?,?,?,?,?,?,?)""",
-                (r["student_id"], r["academic_year"], r["semester"],
-                 r["grade_level"], r["room"], r["track"], r["seq_no"]),
+                "INSERT OR IGNORE INTO enrollments (student_id, academic_year, semester, grade_level, room, track, seq_no) VALUES (?,?,?,?,?,?,?)",
+                (r["student_id"], r["academic_year"], r["semester"], r["grade_level"], r["room"], r["track"], r["seq_no"]),
             )
 
 
+_PARSE_GRADE_SHEET_ORIG = parse_grade_sheet
+
+
+def _insert_aux(cur, rows: List[Dict[str, Any]], hints, sql: str, cols: Tuple[str, ...]) -> None:
+    for sid, nid, name in hints:
+        upsert_student(cur, sid, nid, name, overwrite_name=False)
+    cur.executemany(sql, [tuple(r[c] for c in cols) for r in rows])
+
+
 def parse_transfers_out(ws, cur, source_sheet, header_rows):
-    for row in ws.iter_rows(min_row=header_rows + 1, values_only=True):
-        student_id, name = to_int(_col(row, 1)), _col(row, 2)
-        if not student_id or not name:
-            continue
-        upsert_student(cur, student_id, _col(row, 3), name)
-        cur.execute(
-            """INSERT INTO transfers_out (student_id, room_at_transfer, destination_school, transfer_date, note, source_sheet)
-               VALUES (?,?,?,?,?,?)""",
-            (student_id, clean(_col(row, 4)), clean(_col(row, 5)),
-             normalize_date(_col(row, 6)), clean(_col(row, 7)), source_sheet),
-        )
-        cur.execute("UPDATE students SET status='transferred_out' WHERE student_id=?", (student_id,))
+    rows, hints = extract_transfers_out(ws, source_sheet, header_rows, set(), {}, [])
+    _insert_aux(cur, rows, hints, "INSERT INTO transfers_out (student_id, room_at_transfer, destination_school, transfer_date, note, source_sheet) VALUES (?,?,?,?,?,?)",
+                ("student_id", "room_at_transfer", "destination_school", "transfer_date", "note", "source_sheet"))
+    cur.executemany("UPDATE students SET status='transferred_out' WHERE student_id=?", [(r["student_id"],) for r in rows])
 
 
 def parse_transfers_in(ws, cur):
-    for row in ws.iter_rows(min_row=4, values_only=True):
-        old_id, new_id, name = to_int(_col(row, 1)), to_int(_col(row, 2)), _col(row, 3)
-        student_id = new_id or old_id
-        if not student_id or not name:
-            continue
-        upsert_student(cur, student_id, None, name)
-        cur.execute(
-            """INSERT INTO transfers_in (student_id, old_student_id, previous_school, transfer_date, room, note)
-               VALUES (?,?,?,?,?,?)""",
-            (student_id, old_id, clean(_col(row, 4)), normalize_date(_col(row, 5)),
-             clean(_col(row, 6)), clean(_col(row, 7))),
-        )
+    rows, hints = extract_transfers_in(ws)
+    _insert_aux(cur, rows, hints, "INSERT INTO transfers_in (student_id, old_student_id, previous_school, transfer_date, room, note) VALUES (?,?,?,?,?,?)",
+                ("student_id", "old_student_id", "previous_school", "transfer_date", "room", "note"))
 
 
 def parse_room_changes(ws, cur):
-    for row in ws.iter_rows(min_row=5, values_only=True):
-        student_id, name = to_int(_col(row, 1)), _col(row, 2)
-        if not student_id or not name:
-            continue
-        upsert_student(cur, student_id, None, name)
-        cur.execute(
-            """INSERT INTO room_changes (student_id, old_room, new_room, change_date, note)
-               VALUES (?,?,?,?,?)""",
-            (student_id, clean(_col(row, 3)), clean(_col(row, 4)),
-             normalize_date(_col(row, 5)), clean(_col(row, 6))),
-        )
+    rows, hints = extract_room_changes(ws, [])
+    _insert_aux(cur, rows, hints, "INSERT INTO room_changes (student_id, old_room, new_room, change_date, note) VALUES (?,?,?,?,?)",
+                ("student_id", "old_room", "new_room", "change_date", "note"))
 
 
 def parse_leave(ws, cur):
-    for row in ws.iter_rows(min_row=4, values_only=True):
-        student_id, name = to_int(_col(row, 1)), _col(row, 2)
-        if not student_id or not name:
-            continue
-        upsert_student(cur, student_id, _col(row, 3), name)
-        cur.execute(
-            """INSERT INTO leave_of_absence (student_id, grade_room_at_leave, leave_date, expected_return_date, note)
-               VALUES (?,?,?,?,?)""",
-            (student_id, clean(_col(row, 4)), normalize_date(_col(row, 5)),
-             normalize_date(_col(row, 7)), clean(_col(row, 6))),
-        )
-        cur.execute("UPDATE students SET status='on_leave' WHERE student_id=?", (student_id,))
+    rows, hints = extract_leave(ws, {}, [])
+    _insert_aux(cur, rows, hints, "INSERT INTO leave_of_absence (student_id, grade_room_at_leave, leave_date, expected_return_date, note) VALUES (?,?,?,?,?)",
+                ("student_id", "grade_room_at_leave", "leave_date", "expected_return_date", "note"))
+    cur.executemany("UPDATE students SET status='on_leave' WHERE student_id=?", [(r["student_id"],) for r in rows])
 
 
 def parse_retentions_69(ws, cur, year):
-    for row in ws.iter_rows(min_row=2, values_only=True):
-        student_id, name = to_int(_col(row, 1)), _col(row, 2)
-        if not student_id or not name:
-            continue
-        upsert_student(cur, student_id, None, name)
-        cur.execute(
-            """INSERT INTO retentions (student_id, academic_year, new_class, entry_date, note)
-               VALUES (?,?,?,?,?)""",
-            (student_id, year, clean(_col(row, 3)), normalize_date(_col(row, 4)), clean(_col(row, 5))),
-        )
+    rows, hints = extract_retentions(ws, 2, year, "69")
+    _insert_aux(cur, rows, hints, "INSERT INTO retentions (student_id, academic_year, new_class, entry_date, note) VALUES (?,?,?,?,?)",
+                ("student_id", "academic_year", "new_class", "entry_date", "note"))
 
 
 def parse_retentions_68(ws, cur, year):
-    for row in ws.iter_rows(min_row=3, values_only=True):
-        student_id, name = to_int(_col(row, 1)), _col(row, 2)
-        if not student_id or not name:
-            continue
-        upsert_student(cur, student_id, None, name)
-        cur.execute(
-            """INSERT INTO retentions (student_id, academic_year, old_class, new_class, note)
-               VALUES (?,?,?,?,?)""",
-            (student_id, year, clean(_col(row, 4)), clean(_col(row, 5)), clean(_col(row, 6))),
-        )
+    rows, hints = extract_retentions(ws, 3, year, "68")
+    _insert_aux(cur, rows, hints, "INSERT INTO retentions (student_id, academic_year, old_class, new_class, note) VALUES (?,?,?,?,?)",
+                ("student_id", "academic_year", "old_class", "new_class", "note"))
 
 
 def parse_repeat_room(ws, cur):
-    for row in ws.iter_rows(min_row=2, values_only=True):
-        student_id, name = to_int(_col(row, 1)), _col(row, 2)
-        if not student_id or not name:
-            continue
-        upsert_student(cur, student_id, None, name)
-        cur.execute(
-            """INSERT INTO retentions (student_id, new_class, entry_date, note)
-               VALUES (?,?,?,?)""",
-            (student_id, clean(_col(row, 4)), normalize_date(_col(row, 3)), clean(_col(row, 5))),
-        )
+    rows, hints = extract_retentions(ws, 2, None, "repeat")
+    _insert_aux(cur, rows, hints, "INSERT INTO retentions (student_id, new_class, entry_date, note) VALUES (?,?,?,?)",
+                ("student_id", "new_class", "entry_date", "note"))
 
 
-def _parse_all_sheets(wb, cur):
-    sheets = set(wb.sheetnames)
-    for name in GRADE_SHEETS:
-        if name in sheets:
-            parse_grade_sheet(wb[name], cur)
-    for sheet, hdr in [("ย้ายออก", 1), ("ย้ายออกส่งเขต1", 3), ("ย้ายออกส่งเขต (2)", 3)]:
-        if sheet in sheets:
-            parse_transfers_out(wb[sheet], cur, sheet, header_rows=hdr)
-    if "ย้ายเข้า" in sheets:
-        parse_transfers_in(wb["ย้ายเข้า"], cur)
-    if "ย้ายห้อง" in sheets:
-        parse_room_changes(wb["ย้ายห้อง"], cur)
-    if "รายชื่อพักการเรียน" in sheets:
-        parse_leave(wb["รายชื่อพักการเรียน"], cur)
-    if "รายชื่อไม่ได้เลื่อนชั้นปี69" in sheets:
-        parse_retentions_69(wb["รายชื่อไม่ได้เลื่อนชั้นปี69"], cur, 2026)
-    if "รายชื่อไม่ได้เลื่อนชั้นปี68" in sheets:
-        parse_retentions_68(wb["รายชื่อไม่ได้เลื่อนชั้นปี68"], cur, 2025)
-    if "นักเรียนม.3ชั้น" in sheets:
-        parse_repeat_room(wb["นักเรียนม.3ชั้น"], cur)
+def _write_snapshot(cur, snap: Dict[str, Any]) -> None:
+    specs = [
+        ("students", ("student_id", "national_id", "prefix", "first_name", "last_name", "full_name", "gender", "status")),
+        ("enrollments", ("student_id", "academic_year", "semester", "grade_level", "room", "track", "seq_no")),
+        ("transfers_out", ("student_id", "room_at_transfer", "destination_school", "transfer_date", "note", "source_sheet")),
+        ("transfers_in", ("student_id", "old_student_id", "previous_school", "transfer_date", "room", "note")),
+        ("room_changes", ("student_id", "old_room", "new_room", "change_date", "note")),
+        ("leave_of_absence", ("student_id", "grade_room_at_leave", "leave_date", "expected_return_date", "note")),
+        ("retentions", ("student_id", "academic_year", "old_class", "new_class", "entry_date", "note")),
+    ]
+    for tbl, cols in specs:
+        ph = ",".join("?" for _ in cols)
+        cur.executemany(f"INSERT INTO {tbl} ({','.join(cols)}) VALUES ({ph})", [tuple(r[c] for c in cols) for r in snap[tbl]])
+
+
+def _apply_snapshot_to_db(wb, cur) -> List[str]:
+    for t in _TABLES:
+        cur.execute(f"DELETE FROM {t};")
+    if parse_grade_sheet is not _PARSE_GRADE_SHEET_ORIG:
+        for name in GRADE_SHEETS:
+            if name in wb.sheetnames:
+                parse_grade_sheet(wb[name], cur)
+    snap, warnings = extract_workbook_snapshot(wb)
+    _write_snapshot(cur, snap)
+    return warnings
 
 
 def _run_import_transaction(wb, conn) -> Result:
@@ -190,12 +133,11 @@ def _run_import_transaction(wb, conn) -> Result:
     conn.execute("PRAGMA foreign_keys = OFF;")
     try:
         with conn:
-            for t in ("retentions", "leave_of_absence", "transfers_in", "transfers_out", "room_changes", "enrollments", "students"):
-                cur.execute(f"DELETE FROM {t};")
-            _parse_all_sheets(wb, cur)
-        tables = ("students", "enrollments", "room_changes", "transfers_out", "transfers_in", "leave_of_absence", "retentions")
-        counts = {t: cur.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
-        return Result.success(counts)
+            warnings = _apply_snapshot_to_db(wb, cur)
+        res = Result.success({t: cur.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in reversed(_TABLES)})
+        for w in warnings:
+            res.with_warning(w)
+        return res
     except Exception as e:
         return Result.fail(f"Failed to import roster: {e}")
     finally:
@@ -227,9 +169,7 @@ if __name__ == "__main__":
     x_path = sys.argv[1] if len(sys.argv) > 1 else "default.profraw.xlsx"
     d_path = sys.argv[2] if len(sys.argv) > 2 else "school.sqlite"
     res = import_roster(x_path, db_path=d_path)
+    print("Import successful:" if res.ok else f"Import failed: {res.error}")
     if res.ok:
-        print("Import successful:")
         for tbl, count in res.data.items():
             print(f"  {tbl}: {count} rows")
-    else:
-        print(f"Import failed: {res.error}")

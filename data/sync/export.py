@@ -83,12 +83,19 @@ def export_snapshot(
             [tuple(s) for s in students],
         )
 
-        # Copy current enrollments
+        # Copy current enrollments (latest by academic_year, semester, id)
         src_cur.execute(
             """
             SELECT id, student_id, academic_year, semester, grade_level, room, track
-            FROM enrollments
-            WHERE id IN (SELECT max(id) FROM enrollments GROUP BY student_id)
+            FROM (
+                SELECT id, student_id, academic_year, semester, grade_level, room, track,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY student_id
+                           ORDER BY academic_year DESC, semester DESC, id DESC
+                       ) AS rn
+                FROM enrollments
+            )
+            WHERE rn = 1
             """
         )
         enrollments = src_cur.fetchall()

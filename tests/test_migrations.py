@@ -25,8 +25,8 @@ def test_migrations_full_lifecycle(temp_db):
     assert get_current_version(conn) == 0
 
     applied = apply_migrations(conn)
-    assert applied == 10
-    assert get_current_version(conn) == 10
+    assert applied == 11
+    assert get_current_version(conn) == 11
 
     # Verify tables
     cur = conn.cursor()
@@ -108,3 +108,25 @@ def test_pin_verification_and_lockout(temp_db):
     # 4th time hits lockout
     with pytest.raises(PermissionError):
         get_connection(temp_db, pin="654321")
+
+
+def test_active_class_stats_view_excludes_inactive_students(temp_db):
+    conn = get_connection(temp_db, pin="123456")
+    apply_migrations(conn)
+    conn.execute(
+        "INSERT INTO students (student_id, full_name, gender, status) VALUES "
+        "(1, 'ก Active', 'M', 'active'), "
+        "(2, 'ข Left', 'F', 'transferred_out'), "
+        "(3, 'ค Leave', 'M', 'on_leave')"
+    )
+    conn.execute(
+        "INSERT INTO enrollments (student_id, academic_year, semester, grade_level, room, track) VALUES "
+        "(1, 2026, 1, 'ม.1', 1, 'วิทย์'), "
+        "(2, 2026, 1, 'ม.1', 1, 'วิทย์'), "
+        "(3, 2026, 1, 'ม.1', 1, 'วิทย์')"
+    )
+    conn.commit()
+    rows = conn.execute("SELECT male_count, female_count, total FROM v_class_statistics").fetchall()
+    assert len(rows) == 1
+    assert tuple(rows[0]) == (1, 0, 1)
+    conn.close()

@@ -264,3 +264,126 @@ def test_import_roster_streams_auxiliary_sheets(tmp_path, migrated_db):
     assert res.data["retentions"] == 3
     assert migrated_db.execute("SELECT status FROM students WHERE student_id = 101").fetchone()["status"] == "transferred_out"
     assert migrated_db.execute("SELECT status FROM students WHERE student_id = 104").fetchone()["status"] == "on_leave"
+
+
+def test_roster_parser_handles_string_ids_prefixes_tracks_and_be_serial_dates():
+    import openpyxl
+    from core.importers.roster_parser import normalize_date, split_name, iter_grade_rows, to_int
+
+    assert to_int("33512") == 33512
+    assert to_int(33512.0) == 33512
+    assert to_int(True) is None
+    assert split_name("น.ส.จารุวรรณ  อ่องยิ่ง") == ("น.ส.", "จารุวรรณ", "อ่องยิ่ง", "น.ส.จารุวรรณ  อ่องยิ่ง", "F")
+    assert split_name("เด้กหญิงอรริชา  มานุช") == ("เด็กหญิง", "อรริชา", "มานุช", "เด็กหญิงอรริชา  มานุช", "F")
+    assert split_name("เด้กชายสมชาย  ใจดี")[4] == "M"
+    assert normalize_date(244284.0) == "2025-10-27"
+    assert normalize_date(244426.0) == "2026-03-18"
+    assert normalize_date(45957) == "2025-10-27"
+    assert normalize_date("16/5/2567") == "2024-05-16"
+    assert normalize_date("ตรวจสอบวันที่ 5มิย68") == "ตรวจสอบวันที่ 5มิย68"
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["รายชื่อนักเรียนชั้นมัธยมศึกษาปีที่  1/8 ห้องเรียนโครงการฯวิทย์ คณิต -ญี่ปุ่น (IJP) ม.1/8 ภาคเรียนที่ 2 ปีการศึกษา 2569"])
+    ws.append(["ที่", "เลขประจำตัว", "ชื่อ - นามสกุล"])
+    ws.append([1, "33512", "นายอังครากร  บุญตา"])
+    ws.append([2, 33660.0, "น.ส.จารุวรรณ  อ่องยิ่ง"])
+    rows = list(iter_grade_rows(ws))
+    assert len(rows) == 2
+    assert rows[0]["student_id"] == 33512
+    assert rows[1]["student_id"] == 33660
+    assert rows[1]["gender"] == "F"
+    assert rows[0]["academic_year"] == 2026
+    assert rows[0]["semester"] == 2
+    assert "รายชื่อนักเรียน" not in (rows[0]["track"] or "")
+    assert "ม.1/8" not in (rows[0]["track"] or "")
+
+
+def test_extract_workbook_snapshot_status_precedence_and_name_protection(tmp_path, migrated_db):
+    import openpyxl
+    from core.importers.build_db import extract_workbook_snapshot
+
+    wb = openpyxl.Workbook()
+    ws_m2 = wb.active
+    ws_m2.title = "ม.2"
+    ws_m2.append(["ชั้นมัธยมศึกษาปีที่ 2/1 ปีการศึกษา 2569 ภาคเรียนที่ 1"])
+    ws_m2.append(["ที่", "เลขประจำตัว", "ชื่อ - นามสกุล", "เลขประชาชน"])
+    ws_m2.append([1, 2001, "นายสมชาย ใหม่ล่าสุด", "1100100102001"])
+    ws_m2.append([2, 2003, "นางสาวมานี ย้ายกลางเทอม", "1100100102003"])
+    ws_m2.append([3, 2004, "เด็กหญิงเอ ใหม่", "1100100102004"])
+
+    ws_out = wb.create_sheet("ย้ายออก")
+    ws_out.append(["ที่", "รหัส", "ชื่อ", "เลขปชช", "ห้อง", "ปลายทาง", "วันที่", "หมายเหตุ"])
+    ws_out.append([1, 2002, "นายวีระ ย้ายออก", "1100100102002", "2/1", "รร.อื่น", "01/09/2568", "ย้าย"])
+    ws_out.append([2, 2003, "นางสาวมานี ย้ายกลางเทอม", None, "2/1", "รร.อื่น", "01/07/2569", "ย้ายกลางเทอม"])
+
+    ws_leave = wb.create_sheet("รายชื่อพักการเรียน")
+    ws_leave.append(["hdr"])
+    ws_leave.append([])
+    ws_leave.append([])
+    ws_leave.append([1, 2001, "เด็กชายสมชาย ชื่อเก่า", None, "1/1", "03/06/2568", "พัก", "01/05/2569"])
+    ws_leave.append([2, 2002, "นายวีระ พักก่อนย้าย", None, "2/1", "03/06/2568", "พัก", "01/05/2569"])
+
+    ws_room = wb.create_sheet("ย้ายห้อง")
+    ws_room.append(["hdr"])
+    for _ in range(3):
+        ws_room.append([])
+    ws_room.append([1, 2004, "เด็กหญิงเอ ชื่อเก่า", "2/1", "2/2", "02/06/2569", "ย้ายห้อง"])
+
+    snapshot, warnings = extract_workbook_snapshot(wb)
+    by_id = snapshot["students_by_id"]
+
+    assert by_id[2001]["status"] == "active"
+    assert by_id[2001]["full_name"] == "นายสมชาย ใหม่ล่าสุด"
+    assert by_id[2001]["national_id"] == "1100100102001"
+    assert by_id[2002]["status"] == "transferred_out"
+    assert by_id[2003]["status"] == "transferred_out"
+    assert by_id[2003]["national_id"] == "1100100102003"
+    assert by_id[2004]["full_name"] == "เด็กหญิงเอ ใหม่"
+    assert by_id[2004]["national_id"] == "1100100102004"
+
+    xlsx_path = str(tmp_path / "precedence.xlsx")
+    wb.save(xlsx_path)
+    wb.close()
+
+    res = import_roster(xlsx_path, conn=migrated_db)
+    assert res.ok is True
+    assert migrated_db.execute("SELECT status FROM students WHERE student_id = 2001").fetchone()["status"] == "active"
+    assert migrated_db.execute("SELECT status FROM students WHERE student_id = 2002").fetchone()["status"] == "transferred_out"
+    assert migrated_db.execute("SELECT full_name FROM students WHERE student_id = 2004").fetchone()["full_name"] == "เด็กหญิงเอ ใหม่"
+
+
+def test_extract_workbook_snapshot_anomaly_warnings():
+    import openpyxl
+    from core.importers.build_db import extract_workbook_snapshot
+
+    wb = openpyxl.Workbook()
+    ws_m1 = wb.active
+    ws_m1.title = "ม.1"
+    ws_m1.append(["ชั้นมัธยมศึกษาปีที่ 1/1 ปีการศึกษา 2569 ภาคเรียนที่ 1"])
+    ws_m1.append(["ที่", "เลขประจำตัว", "ชื่อ - นามสกุล", "เลขประชาชน"])
+    ws_m1.append([1, 30001, "เด็กชายหนึ่ง ทดสอบ", "1100100100001"])
+
+    ws_out = wb.create_sheet("ย้ายออก")
+    ws_out.append(["ที่", "รหัส", "ชื่อ", "เลขปชช", "ห้อง", "ปลายทาง", "วันที่", "หมายเหตุ"])
+    ws_out.append([1, 36538, "นายซ้ำ หนึ่ง", "1100100136538", "3/1", "รร.อื่น", "01/05/2569", "ย้าย"])
+    ws_out.append([2, 36538, "นายซ้ำ สอง", "1100100136538", "3/1", "รร.อื่น", "02/05/2569", "ย้าย"])
+
+    ws_out2 = wb.create_sheet("ย้ายออกส่งเขต1")
+    for _ in range(3):
+        ws_out2.append(["hdr"])
+    ws_out2.append([1, 36539, "นายคอลัมน์ เลื่อน", "3/2", "รร.ปลายทาง", None, "01/05/2569", "เลื่อน"])
+    ws_out2.append([2, 36540, "นายเลขซ้ำ เอ", "1100100100001", "3/2", "รร.ปลายทาง", "01/05/2569", "ซ้ำ"])
+
+    ws_room = wb.create_sheet("ย้ายห้อง")
+    for _ in range(4):
+        ws_room.append(["hdr"])
+    ws_room.append([1, None, "เด็กชายไม่มี รหัส", "1/1", "1/2", "01/06/2569", "ย้าย"])
+    ws_room.append([2, "", "เด็กหญิงว่าง รหัส", "1/1", "1/3", "01/06/2569", "ย้าย"])
+
+    _, warnings = extract_workbook_snapshot(wb)
+    wb.close()
+
+    assert any("36538" in w for w in warnings)
+    assert any("ย้ายห้อง" in w and "2" in w for w in warnings)
+    assert any("เลขประจำตัวประชาชน" in w for w in warnings)

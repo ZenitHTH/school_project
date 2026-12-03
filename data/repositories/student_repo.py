@@ -24,18 +24,24 @@ def _build_student_search_clauses(
         join_clauses.append(
             """
             LEFT JOIN (
-                SELECT student_id, MAX(id) AS max_id
+                SELECT id, student_id,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY student_id
+                           ORDER BY academic_year DESC, semester DESC, id DESC
+                       ) AS rn
                 FROM enrollments
-                GROUP BY student_id
-            ) latest_e ON latest_e.student_id = s.student_id
-            LEFT JOIN enrollments e ON e.id = latest_e.max_id
+            ) latest_e ON latest_e.student_id = s.student_id AND latest_e.rn = 1
+            LEFT JOIN enrollments e ON e.id = latest_e.id
             """
         )
     elif include_enrollment_join:
         join_clauses.append(
             """
             LEFT JOIN enrollments e ON e.id = (
-                SELECT MAX(e2.id) FROM enrollments e2 WHERE e2.student_id = s.student_id
+                SELECT e2.id FROM enrollments e2
+                WHERE e2.student_id = s.student_id
+                ORDER BY e2.academic_year DESC, e2.semester DESC, e2.id DESC
+                LIMIT 1
             )
             """
         )
@@ -175,16 +181,16 @@ def get_student(conn: sqlite3.Connection, student_id: int) -> Optional[sqlite3.R
             e.academic_year,
             e.semester
         FROM students s
-        LEFT JOIN (
-            SELECT student_id, MAX(id) AS max_id
-            FROM enrollments
-            WHERE student_id = ?
-            GROUP BY student_id
-        ) latest_e ON latest_e.student_id = s.student_id
-        LEFT JOIN enrollments e ON e.id = latest_e.max_id
+        LEFT JOIN enrollments e ON e.id = (
+            SELECT e2.id
+            FROM enrollments e2
+            WHERE e2.student_id = s.student_id
+            ORDER BY e2.academic_year DESC, e2.semester DESC, e2.id DESC
+            LIMIT 1
+        )
         WHERE s.student_id = ?
     """
-    return conn.execute(sql, (student_id, student_id)).fetchone()
+    return conn.execute(sql, (student_id,)).fetchone()
 
 
 def update_status(
