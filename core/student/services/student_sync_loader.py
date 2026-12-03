@@ -10,6 +10,7 @@ from core.importers.xlsx_validator import validate_xlsx_structure
 from core.shared.db_transfer import read_sqlite_bundle
 from core.shared.mock_qt import normalize_file_path
 from core.shared.result import Err, Ok, Result
+from core.shared.result_guards import catch_result
 from data.sync.diff import load_snapshot_data
 
 _ALLOWED_EXTS = (".xlsx", ".sqlite", ".db")
@@ -34,6 +35,7 @@ def main_db_path(conn: sqlite3.Connection) -> str:
     return ""
 
 
+@catch_result(logger_name="smte.student.sync", default_error="Invalid source path")
 def validate_sync_source_path(conn: sqlite3.Connection, file_path: str) -> Result[str, str]:
     """Normalize URI, reject symlinks, legacy .xls, missing files, and active DB."""
     clean = normalize_file_path(file_path)
@@ -181,6 +183,7 @@ def _load_snapshot_sqlite(real_path: str) -> Result[Dict[str, Any], str]:
     })
 
 
+@catch_result(logger_name="smte.student.sync", default_error="Failed to load sync source")
 def load_sync_source(conn: sqlite3.Connection, file_path: str) -> Result[Dict[str, Any], str]:
     """Validate path and auto-detect/load .xlsx, db_transfer .sqlite, or snapshot.sqlite."""
     path_res = validate_sync_source_path(conn, file_path)

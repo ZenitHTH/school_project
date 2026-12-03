@@ -3,6 +3,7 @@ import sqlite3
 import sys
 from typing import Any, Dict, Optional
 from core.shared.result import Result
+from core.shared.result_guards import catch_result
 from core.library.policy import DEFAULT_POLICY, LibraryPolicy
 from core.library.services.fine_service import FineService
 from core.library.services.reservation_service import ReservationService
@@ -107,17 +108,15 @@ class LoanService:
         now = datetime.datetime.now(datetime.timezone.utc)
         borrowed_at = now.isoformat()
         due_at = (now + datetime.timedelta(days=self.policy.loan_duration_days)).isoformat()
-        try:
-            loan_id = loan_repo.create_loan(
-                self.conn, copy["copy_id"], student_id, borrowed_at, due_at, actor=actor
-            )
-            return Result.success({
-                "loan_id": loan_id, "copy_id": copy["copy_id"],
-                "student_id": student_id, "due_at": due_at,
-            })
-        except Exception as e:
-            return Result.fail(f"Failed to complete checkout: {e}")
+        loan_id = loan_repo.create_loan(
+            self.conn, copy["copy_id"], student_id, borrowed_at, due_at, actor=actor
+        )
+        return Result.success({
+            "loan_id": loan_id, "copy_id": copy["copy_id"],
+            "student_id": student_id, "due_at": due_at,
+        })
 
+    @catch_result(logger_name="smte.library.loan", default_error="Failed to complete checkout")
     def checkout(
         self,
         student_id: int,
@@ -134,6 +133,7 @@ class LoanService:
             return copy_res
         return self._issue_loan(student_id, copy_res.data, actor)
 
+    @catch_result(logger_name="smte.library.loan", default_error="Failed to return book")
     def return_book(
         self,
         loan_id: int,
@@ -152,24 +152,18 @@ class LoanService:
         now = datetime.datetime.now(datetime.timezone.utc)
         return_time = returned_at or now.isoformat()
 
-        try:
-            loan_repo.return_loan(self.conn, loan_id=loan_id, returned_at=return_time, actor=actor)
+        loan_repo.return_loan(self.conn, loan_id=loan_id, returned_at=return_time, actor=actor)
+        fine_info = self._assess_overdue_fine(loan, loan_id, return_time, actor)
+        promoted_res = self.reservation_service.promote_next(loan["book_id"], actor=actor)
 
-            # Assess the overdue fine, if any
-            fine_info = self._assess_overdue_fine(loan, loan_id, return_time, actor)
+        return Result.success({
+            "loan_id": loan_id,
+            "returned_at": return_time,
+            "fine": fine_info,
+            "reservation_promoted": promoted_res is not None,
+        })
 
-            # Promote next waiting reservation if any
-            promoted_res = self.reservation_service.promote_next(loan["book_id"], actor=actor)
-
-            return Result.success({
-                "loan_id": loan_id,
-                "returned_at": return_time,
-                "fine": fine_info,
-                "reservation_promoted": promoted_res is not None,
-            })
-        except Exception as e:
-            return Result.fail(f"Failed to return book: {e}")
-
+    @catch_result(logger_name="smte.library.loan", default_error="Failed to renew loan")
     def renew(self, loan_id: int, actor: Optional[str] = None) -> Result:
         """Extend due date if loan is active, within renewal limit, and unreserved."""
         loan = loan_repo.get_loan(self.conn, loan_id)
@@ -181,43 +175,32 @@ class LoanService:
             return Result.fail(f"Renewal limit reached: maximum {self.policy.max_renewals} renewal(s) allowed")
         if self.reservation_service.has_waiting(loan["book_id"]):
             return Result.fail("Cannot renew: another student has an active reservation for this book")
-        try:
-            due_dt = datetime.datetime.fromisoformat(loan["due_at"])
-            new_due = (due_dt + datetime.timedelta(days=self.policy.loan_duration_days)).isoformat()
-            loan_repo.renew_loan(self.conn, loan_id=loan_id, new_due_at=new_due, actor=actor)
-            return Result.success({"loan_id": loan_id, "new_due_at": new_due})
-        except Exception as e:
-            return Result.fail(f"Failed to renew loan: {e}")
+        due_dt = datetime.datetime.fromisoformat(loan["due_at"])
+        new_due = (due_dt + datetime.timedelta(days=self.policy.loan_duration_days)).isoformat()
+        loan_repo.renew_loan(self.conn, loan_id=loan_id, new_due_at=new_due, actor=actor)
+        return Result.success({"loan_id": loan_id, "new_due_at": new_due})
 
+    @catch_result(logger_name="smte.library.loan", default_error="Failed to fetch active loans")
     def get_active_loans(self) -> Result:
         """Fetch all active and overdue loans."""
-        try:
-            rows = loan_repo.get_active_loans(self.conn)
-            return Result.success([dict(r) for r in rows])
-        except Exception as e:
-            return Result.fail(f"Failed to fetch active loans: {e}")
+        rows = loan_repo.get_active_loans(self.conn)
+        return Result.success([dict(r) for r in rows])
 
+    @catch_result(logger_name="smte.library.loan", default_error="Failed to fetch overdue loans")
     def get_overdue_loans(self) -> Result:
         """Fetch loans currently overdue."""
         now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
-        try:
-            rows = loan_repo.get_overdue_loans(self.conn, now_iso)
-            return Result.success([dict(r) for r in rows])
-        except Exception as e:
-            return Result.fail(f"Failed to fetch overdue loans: {e}")
+        rows = loan_repo.get_overdue_loans(self.conn, now_iso)
+        return Result.success([dict(r) for r in rows])
 
+    @catch_result(logger_name="smte.library.loan", default_error="Failed to fetch student loan history")
     def get_student_history(self, student_id: int) -> Result:
         """Get loan history for a student."""
-        try:
-            rows = loan_repo.get_student_loan_history(self.conn, student_id)
-            return Result.success([dict(r) for r in rows])
-        except Exception as e:
-            return Result.fail(f"Failed to fetch student loan history: {e}")
+        rows = loan_repo.get_student_loan_history(self.conn, student_id)
+        return Result.success([dict(r) for r in rows])
 
+    @catch_result(logger_name="smte.library.loan", default_error="Failed to fetch copy loan history")
     def get_copy_history(self, copy_id: int) -> Result:
         """Get lending history for a specific book copy."""
-        try:
-            rows = loan_repo.get_book_copy_loan_history(self.conn, copy_id)
-            return Result.success([dict(r) for r in rows])
-        except Exception as e:
-            return Result.fail(f"Failed to fetch copy loan history: {e}")
+        rows = loan_repo.get_book_copy_loan_history(self.conn, copy_id)
+        return Result.success([dict(r) for r in rows])

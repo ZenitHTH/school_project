@@ -20,6 +20,7 @@ from core.library.services.isbn_providers import (
     parse_seed_product,
 )
 from core.shared.result import Err, Ok, Result
+from core.shared.result_guards import catch_result
 
 __all__ = [
     "normalize_isbn",
@@ -121,6 +122,7 @@ class IsbnLookupService:
             return local
         return self._query_cache(isbn)
 
+    @catch_result(logger_name="smte.isbn", default_error="ISBN lookup failed")
     def lookup(self, raw_isbn: Optional[str]) -> Result[Dict[str, str], str]:
         """Lookup book metadata by ISBN from books, cache, or remote providers."""
         t0 = time.monotonic()

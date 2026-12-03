@@ -3,6 +3,7 @@ import re
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 from core.shared.result import Result
+from core.shared.result_guards import catch_result
 from data.repositories import enrollment_repo, student_repo
 
 
@@ -19,16 +20,15 @@ class EnrollmentService:
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
 
+    @catch_result(logger_name="smte.student.enrollment", default_error="Failed to fetch enrollment")
     def current_enrollment(self, student_id: int) -> Result:
         """Fetch current period enrollment for a student."""
-        try:
-            row = enrollment_repo.get_current_enrollment(self.conn, student_id)
-            if not row:
-                return Result.fail(f"No current enrollment found for student {student_id}")
-            return Result.success(dict(row))
-        except Exception as e:
-            return Result.fail(f"Failed to fetch enrollment: {e}")
+        row = enrollment_repo.get_current_enrollment(self.conn, student_id)
+        if not row:
+            return Result.fail(f"No current enrollment found for student {student_id}")
+        return Result.success(dict(row))
 
+    @catch_result(logger_name="smte.student.enrollment", default_error="Failed to change classroom")
     def change_classroom(
         self,
         student_id: int,
@@ -37,25 +37,23 @@ class EnrollmentService:
         actor: Optional[str] = None,
     ) -> Result:
         """Move student to a different room in the current period and log reason."""
-        try:
-            current = enrollment_repo.get_current_enrollment(self.conn, student_id)
-            if not current:
-                return Result.fail(f"Student {student_id} is not currently enrolled in any class")
+        current = enrollment_repo.get_current_enrollment(self.conn, student_id)
+        if not current:
+            return Result.fail(f"Student {student_id} is not currently enrolled in any class")
 
-            if current["room"] == new_room:
-                return Result.fail(f"Student is already in room {new_room}")
+        if current["room"] == new_room:
+            return Result.fail(f"Student is already in room {new_room}")
 
-            enrollment_repo.change_classroom(
-                self.conn,
-                student_id=student_id,
-                new_room=new_room,
-                reason=reason,
-                actor=actor,
-            )
-            return Result.success({"student_id": student_id, "old_room": current["room"], "new_room": new_room})
-        except Exception as e:
-            return Result.fail(f"Failed to change classroom: {e}")
+        enrollment_repo.change_classroom(
+            self.conn,
+            student_id=student_id,
+            new_room=new_room,
+            reason=reason,
+            actor=actor,
+        )
+        return Result.success({"student_id": student_id, "old_room": current["room"], "new_room": new_room})
 
+    @catch_result(logger_name="smte.student.enrollment", default_error="Failed to enroll student")
     def enroll_next_period(
         self,
         student_id: int,
@@ -85,9 +83,8 @@ class EnrollmentService:
             return Result.fail(
                 f"Student {student_id} is already enrolled in {grade_level}/{room} for {academic_year}/{semester}"
             )
-        except Exception as e:
-            return Result.fail(f"Failed to enroll student: {e}")
 
+    @catch_result(logger_name="smte.student.enrollment", default_error="Failed to fetch class roster")
     def get_class_roster(
         self,
         academic_year: int,
@@ -96,26 +93,22 @@ class EnrollmentService:
         room: int,
     ) -> Result:
         """List all students in a class."""
-        try:
-            rows = enrollment_repo.get_class_roster(
-                self.conn,
-                academic_year=academic_year,
-                semester=semester,
-                grade_level=grade_level,
-                room=room,
-            )
-            return Result.success([dict(r) for r in rows])
-        except Exception as e:
-            return Result.fail(f"Failed to fetch class roster: {e}")
+        rows = enrollment_repo.get_class_roster(
+            self.conn,
+            academic_year=academic_year,
+            semester=semester,
+            grade_level=grade_level,
+            room=room,
+        )
+        return Result.success([dict(r) for r in rows])
 
+    @catch_result(logger_name="smte.student.enrollment", default_error="Failed to fetch class statistics")
     def get_class_statistics(self) -> Result:
         """Fetch gender breakdown and class totals."""
-        try:
-            rows = enrollment_repo.get_class_statistics(self.conn)
-            return Result.success([dict(r) for r in rows])
-        except Exception as e:
-            return Result.fail(f"Failed to fetch class statistics: {e}")
+        rows = enrollment_repo.get_class_statistics(self.conn)
+        return Result.success([dict(r) for r in rows])
 
+    @catch_result(logger_name="smte.student.enrollment", default_error="Failed to promote students")
     def promote_students(
         self,
         source_year: int,

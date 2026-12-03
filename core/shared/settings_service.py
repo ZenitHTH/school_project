@@ -2,6 +2,7 @@ import os
 import json
 from typing import Any, Dict, Optional, Union
 from core.shared.result import Result, Ok, Err
+from core.shared.result_guards import catch_result
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "font_family": "System Default",
@@ -65,6 +66,7 @@ class SettingsService:
         except Exception:
             return defaults
 
+    @catch_result(logger_name="smte.settings", default_error="Failed to persist settings")
     def save_settings(
         self,
         settings_or_family: Union[Dict[str, Any], str],
@@ -72,15 +74,13 @@ class SettingsService:
         ui_scale: Optional[Any] = None,
     ) -> Result[Dict[str, Any], str]:
         """Validate and save settings to disk storage."""
-        try:
-            payload = self._validate_and_build_payload(settings_or_family, font_size, ui_scale)
-            self._ensure_storage_dir()
-            with open(self.storage_path, "w", encoding="utf-8") as f:
-                json.dump(payload, f, indent=2, ensure_ascii=False)
-            return Ok(payload)
-        except Exception as e:
-            return Err(f"Failed to persist settings: {e}")
+        payload = self._validate_and_build_payload(settings_or_family, font_size, ui_scale)
+        self._ensure_storage_dir()
+        with open(self.storage_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        return Ok(payload)
 
+    @catch_result(logger_name="smte.settings", default_error="Failed to reset settings")
     def reset_settings(self) -> Result[Dict[str, Any], str]:
         """Reset settings to default configuration and persist."""
         return self.save_settings(dict(DEFAULT_SETTINGS))

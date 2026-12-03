@@ -11,6 +11,7 @@ from core.shared.db_transfer import (
 from core.shared.log_service import record_activity
 from core.shared.mock_qt import normalize_file_path
 from core.shared.result import Err, Ok, Result
+from core.shared.result_guards import catch_result
 from data.repositories.book_repo import _normalize_isbn
 
 _CORE_TABLES = ("categories", "books", "book_copies")
@@ -66,6 +67,7 @@ def _book_match_key(title: Any, author: Any, isbn: Any) -> Tuple[str, Any]:
     return ("isbn", norm_isbn) if norm_isbn else ("title_author", (_norm_text(title), _norm_text(author)))
 
 
+@catch_result(logger_name="smte.library.transfer", default_error="Export failed")
 def export_books_db(
     conn: sqlite3.Connection,
     output_path: str,
@@ -73,23 +75,20 @@ def export_books_db(
     include_circulation: bool = False,
 ) -> Result[dict[str, Any], str]:
     """Export books domain tables to checksummed .sqlite or .xlsx bundle."""
-    try:
-        err = _reject_active_db_target(conn, output_path)
-        if err:
-            return Err(err)
-        if fmt not in ("sqlite", "xlsx"):
-            return Err(f"Unsupported export format: {fmt}")
-        tables = _CORE_TABLES + (_CIRC_TABLES if include_circulation else ())
-        rows_by_table = {t: [tuple(r) for r in conn.execute(f"SELECT {', '.join(_table_cols(t))} FROM {t}").fetchall()] for t in tables}
-        if fmt == "sqlite":
-            res = write_sqlite_bundle(output_path, build_manifest("books", 10, rows_by_table), {t: _table_ddl(t) for t in tables}, rows_by_table)
-        else:
-            res = write_xlsx_bundle(output_path, [(t, _table_cols(t), rows_by_table[t]) for t in tables])
-        if res.is_err():
-            return Err(res.error or "Export failed")
-        return Ok({"output_path": res.unwrap(), "format": fmt, "books_count": len(rows_by_table["books"]), "copies_count": len(rows_by_table["book_copies"]), "categories_count": len(rows_by_table["categories"])})
-    except Exception as exc:
-        return Err(f"Export failed: {exc}")
+    err = _reject_active_db_target(conn, output_path)
+    if err:
+        return Err(err)
+    if fmt not in ("sqlite", "xlsx"):
+        return Err(f"Unsupported export format: {fmt}")
+    tables = _CORE_TABLES + (_CIRC_TABLES if include_circulation else ())
+    rows_by_table = {t: [tuple(r) for r in conn.execute(f"SELECT {', '.join(_table_cols(t))} FROM {t}").fetchall()] for t in tables}
+    if fmt == "sqlite":
+        res = write_sqlite_bundle(output_path, build_manifest("books", 10, rows_by_table), {t: _table_ddl(t) for t in tables}, rows_by_table)
+    else:
+        res = write_xlsx_bundle(output_path, [(t, _table_cols(t), rows_by_table[t]) for t in tables])
+    if res.is_err():
+        return Err(res.error or "Export failed")
+    return Ok({"output_path": res.unwrap(), "format": fmt, "books_count": len(rows_by_table["books"]), "copies_count": len(rows_by_table["book_copies"]), "categories_count": len(rows_by_table["categories"])})
 
 
 def _load_import_bundle(input_path: str) -> Result[tuple[str, dict[str, list[dict[str, Any]]]], str]:
@@ -133,6 +132,7 @@ def _compute_preview(conn: sqlite3.Connection, bundle: dict[str, list[dict[str, 
     return {"mode": mode, "new_categories": sum(1 for c in src_cats if _norm_text(c.get("name")) not in local_cats), "new_books": new_books, "updated_books": len(src_books) - new_books, "new_copies": new_copies, "skipped_copies": len(src_copies) - new_copies, "total_source_books": len(src_books), "total_source_copies": len(src_copies), "can_apply": True, "blocked_reason": ""}
 
 
+@catch_result(logger_name="smte.library.transfer", default_error="Preview failed")
 def preview_books_import(conn: sqlite3.Connection, input_path: str, mode: Literal["merge", "replace"] = "merge") -> Result[dict[str, Any], str]:
     """Load bundle and preview book/copy diff without mutating the database."""
     if mode not in ("merge", "replace"):
@@ -141,12 +141,9 @@ def preview_books_import(conn: sqlite3.Connection, input_path: str, mode: Litera
     if loaded.is_err():
         return Err(loaded.error or "Failed to load bundle")
     fmt, bundle = loaded.unwrap()
-    try:
-        summary = _compute_preview(conn, bundle, mode)
-        summary["format"] = fmt
-        return Ok(summary)
-    except Exception as exc:
-        return Err(f"Preview failed: {exc}")
+    summary = _compute_preview(conn, bundle, mode)
+    summary["format"] = fmt
+    return Ok(summary)
 
 
 def _resolve_categories(cur: sqlite3.Cursor, src_cats: list[dict[str, Any]]) -> tuple[dict[Any, int], dict[str, int]]:
@@ -211,6 +208,7 @@ def _upsert_copies(cur: sqlite3.Cursor, src_copies: list[dict[str, Any]], book_i
     return added
 
 
+@catch_result(logger_name="smte.library.transfer", default_error="Import failed")
 def apply_books_import(conn: sqlite3.Connection, input_path: str, mode: Literal["merge", "replace"] = "merge", db_path: str = "", actor: str = "ADMIN") -> Result[dict[str, Any], str]:
     """Import books bundle atomically in merge or replace mode with pre-import backup."""
     if mode not in ("merge", "replace"):
@@ -230,16 +228,13 @@ def apply_books_import(conn: sqlite3.Connection, input_path: str, mode: Literal[
         if b_res.is_err():
             return Err(b_res.error or "Backup failed")
         backup_path = b_res.unwrap()
-    try:
-        with conn:
-            cur = conn.cursor()
-            if mode == "replace":
-                for tbl in ("fines", "loans", "reservations", "book_copy_status_log", "book_copies", "books", "categories"):
-                    cur.execute(f"DELETE FROM {tbl}")
-            cat_id_map, cat_name_map = _resolve_categories(cur, bundle["categories"])
-            book_id_map, added_books = _upsert_books(cur, bundle["books"], cat_id_map, cat_name_map)
-            added_copies = _upsert_copies(cur, bundle["book_copies"], book_id_map)
-            record_activity(conn, action=f"library.import_{mode}", entity_type="catalog", entity_id="bulk", detail=f"Imported {added_books} books, {added_copies} copies ({fmt}, {mode})", actor=actor)
-        return Ok({"mode": mode, "format": fmt, "added_books": added_books, "added_copies": added_copies, "backup_path": backup_path})
-    except Exception as exc:
-        return Err(f"Import failed: {exc}")
+    with conn:
+        cur = conn.cursor()
+        if mode == "replace":
+            for tbl in ("fines", "loans", "reservations", "book_copy_status_log", "book_copies", "books", "categories"):
+                cur.execute(f"DELETE FROM {tbl}")
+        cat_id_map, cat_name_map = _resolve_categories(cur, bundle["categories"])
+        book_id_map, added_books = _upsert_books(cur, bundle["books"], cat_id_map, cat_name_map)
+        added_copies = _upsert_copies(cur, bundle["book_copies"], book_id_map)
+        record_activity(conn, action=f"library.import_{mode}", entity_type="catalog", entity_id="bulk", detail=f"Imported {added_books} books, {added_copies} copies ({fmt}, {mode})", actor=actor)
+    return Ok({"mode": mode, "format": fmt, "added_books": added_books, "added_copies": added_copies, "backup_path": backup_path})

@@ -21,6 +21,7 @@ from core.library.services.isbn_providers import (
     normalize_isbn,
 )
 from core.shared.result import Err, Ok, Result
+from core.shared.result_guards import catch_result
 
 __all__ = ["detect_chulabook_books"]
 
@@ -49,6 +50,7 @@ def _classify(row, cache, timeout: float):
         return None
 
 
+@catch_result(logger_name="smte.isbn", default_error="Failed to detect Chulabook books")
 def detect_chulabook_books(
     conn: sqlite3.Connection, timeout: float = 5.0, workers: int = 8
 ) -> Result[List[Dict[str, object]], str]:

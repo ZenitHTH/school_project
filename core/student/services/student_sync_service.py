@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from core.shared.db_transfer import create_pre_import_backup
 from core.shared.result import Err, Ok, Result
+from core.shared.result_guards import catch_result
 from core.student.services.student_sync_apply import execute_apply_tx
 from core.student.services.student_sync_loader import load_sync_source, main_db_path
 
@@ -115,6 +116,7 @@ def _build_preview_payload(
     }
 
 
+@catch_result(logger_name="smte.student.sync", default_error="Failed to compute sync preview")
 def preview_student_sync(
     conn: sqlite3.Connection, file_path: str, mode: str = "merge", missing_policy: str = "mark_transferred_out"
 ) -> Result[Dict[str, Any], str]:
@@ -124,11 +126,8 @@ def preview_student_sync(
     loaded = load_sync_source(conn, file_path)
     if loaded.is_err():
         return Err(loaded.error or "Failed to load sync source")
-    try:
-        payload = _build_preview_payload(conn, loaded.unwrap(), mode, missing_policy)
-        return Ok(payload, warnings=payload["warnings"])
-    except Exception as exc:
-        return Err(f"Failed to compute sync preview: {exc}")
+    payload = _build_preview_payload(conn, loaded.unwrap(), mode, missing_policy)
+    return Ok(payload, warnings=payload["warnings"])
 
 
 def _run_backup_if_file_backed(conn: sqlite3.Connection, db_path: str) -> Result[str, str]:
@@ -139,6 +138,7 @@ def _run_backup_if_file_backed(conn: sqlite3.Connection, db_path: str) -> Result
     return Err(b_res.error or "Pre-import backup failed") if b_res.is_err() else Ok(b_res.unwrap())
 
 
+@catch_result(logger_name="smte.student.sync", default_error="Failed to apply student sync")
 def apply_student_sync(
     conn: sqlite3.Connection, file_path: str, mode: str = "merge", missing_policy: str = "mark_transferred_out", db_path: str = "", actor: str = "LIBRARIAN"
 ) -> Result[Dict[str, Any], str]:
@@ -160,13 +160,10 @@ def apply_student_sync(
 def _apply_loaded_sync(
     conn: sqlite3.Connection, snap: Dict[str, Any], mode: str, missing_policy: str, backup_path: str, actor: str
 ) -> Result[Dict[str, Any], str]:
-    try:
-        diff_data = _build_preview_payload(conn, snap, mode, missing_policy)
-        now_iso = execute_apply_tx(conn, snap, diff_data, mode, missing_policy, backup_path, actor)
-        return Ok({
-            "applied_at": now_iso, "source_type": snap["source_type"], "backup_path": backup_path,
-            "detected_year": diff_data["detected_year"], "detected_semester": diff_data["detected_semester"],
-            "summary": diff_data["summary"], "warnings": diff_data["warnings"], "mode": mode, "missing_policy": missing_policy,
-        }, warnings=diff_data["warnings"])
-    except Exception as exc:
-        return Err(f"Failed to apply student sync: {exc}")
+    diff_data = _build_preview_payload(conn, snap, mode, missing_policy)
+    now_iso = execute_apply_tx(conn, snap, diff_data, mode, missing_policy, backup_path, actor)
+    return Ok({
+        "applied_at": now_iso, "source_type": snap["source_type"], "backup_path": backup_path,
+        "detected_year": diff_data["detected_year"], "detected_semester": diff_data["detected_semester"],
+        "summary": diff_data["summary"], "warnings": diff_data["warnings"], "mode": mode, "missing_policy": missing_policy,
+    }, warnings=diff_data["warnings"])

@@ -1,6 +1,7 @@
 import sqlite3
 from typing import Any, Dict, List, Optional
 from core.shared.result import Result
+from core.shared.result_guards import catch_result
 from core.library.policy import BARCODE_PREFIX, format_barcode
 from data.repositories import book_repo
 
@@ -9,49 +10,39 @@ class CatalogService:
     def __init__(self, conn: sqlite3.Connection):
         self.conn = conn
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to list categories")
     def list_categories(self) -> Result:
         """Fetch all categories."""
-        try:
-            rows = book_repo.list_categories(self.conn)
-            return Result.success([dict(r) for r in rows])
-        except Exception as e:
-            return Result.fail(f"Failed to list categories: {e}")
+        rows = book_repo.list_categories(self.conn)
+        return Result.success([dict(r) for r in rows])
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to add category")
     def add_category(self, name: str) -> Result:
         """Add new category if name is non-empty."""
         if not name or not name.strip():
             return Result.fail("Category name cannot be empty")
-        try:
-            cat_id = book_repo.add_category(self.conn, name.strip())
-            return Result.success({"category_id": cat_id, "name": name.strip()})
-        except Exception as e:
-            return Result.fail(f"Failed to add category: {e}")
+        cat_id = book_repo.add_category(self.conn, name.strip())
+        return Result.success({"category_id": cat_id, "name": name.strip()})
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to rename category")
     def rename_category(self, category_id: int, new_name: str) -> Result:
         """Rename category with non-empty validation."""
         if not new_name or not new_name.strip():
             return Result.fail("Category name cannot be empty")
-        try:
-            book_repo.rename_category(self.conn, category_id, new_name.strip())
-            return Result.success({"category_id": category_id, "name": new_name.strip()})
-        except Exception as e:
-            return Result.fail(f"Failed to rename category: {e}")
+        book_repo.rename_category(self.conn, category_id, new_name.strip())
+        return Result.success({"category_id": category_id, "name": new_name.strip()})
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to fetch books in category")
     def get_books_in_category(self, category_id: int) -> Result:
         """Fetch books assigned to category."""
-        try:
-            rows = book_repo.get_books_by_category(self.conn, category_id)
-            return Result.success([dict(r) for r in rows])
-        except Exception as e:
-            return Result.fail(f"Failed to fetch books in category: {e}")
+        rows = book_repo.get_books_by_category(self.conn, category_id)
+        return Result.success([dict(r) for r in rows])
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to delete category")
     def delete_category(self, category_id: int, reassign_to_id: Optional[int] = None) -> Result:
         """Delete category with optional book reassignment."""
-        try:
-            book_repo.delete_category(self.conn, category_id, reassign_to_id)
-            return Result.success({"deleted": category_id, "reassigned_to": reassign_to_id})
-        except Exception as e:
-            return Result.fail(f"Failed to delete category: {e}")
+        book_repo.delete_category(self.conn, category_id, reassign_to_id)
+        return Result.success({"deleted": category_id, "reassigned_to": reassign_to_id})
 
     def _prepare_barcodes(self, book_id: int, copy_count: int, barcodes: Optional[List[str]]) -> List[str]:
         """Generate formatted barcodes by count or clean explicit barcode list."""
@@ -68,6 +59,7 @@ class CatalogService:
             return "Active book with this ISBN already exists"
         return None
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to add book")
     def add_book(
         self,
         title: str,
@@ -84,23 +76,21 @@ class CatalogService:
         err = self._validate_add_book(title, isbn)
         if err:
             return Result.fail(err)
-        try:
-            book_id = book_repo.add_book(
-                self.conn,
-                title=title.strip(),
-                isbn=isbn.strip() if isbn else None,
-                author=author.strip() if author else None,
-                publisher=publisher.strip() if publisher else None,
-                category_id=category_id,
-                shelf_location=shelf_location.strip() if shelf_location else None,
-                actor=actor,
-            )
-            gen_barcodes = self._prepare_barcodes(book_id, copy_count, barcodes)
-            copy_ids = book_repo.add_copies(self.conn, book_id=book_id, barcodes=gen_barcodes, actor=actor) if gen_barcodes else []
-            return Result.success({"book_id": book_id, "copy_ids": copy_ids, "barcodes": gen_barcodes})
-        except Exception as e:
-            return Result.fail(f"Failed to add book: {e}")
+        book_id = book_repo.add_book(
+            self.conn,
+            title=title.strip(),
+            isbn=isbn.strip() if isbn else None,
+            author=author.strip() if author else None,
+            publisher=publisher.strip() if publisher else None,
+            category_id=category_id,
+            shelf_location=shelf_location.strip() if shelf_location else None,
+            actor=actor,
+        )
+        gen_barcodes = self._prepare_barcodes(book_id, copy_count, barcodes)
+        copy_ids = book_repo.add_copies(self.conn, book_id=book_id, barcodes=gen_barcodes, actor=actor) if gen_barcodes else []
+        return Result.success({"book_id": book_id, "copy_ids": copy_ids, "barcodes": gen_barcodes})
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to update book")
     def update_book(
         self,
         book_id: int,
@@ -115,30 +105,26 @@ class CatalogService:
         """Update book metadata."""
         if not title or not title.strip():
             return Result.fail("Book title cannot be empty")
-        try:
-            book_repo.update_book(
-                self.conn,
-                book_id=book_id,
-                title=title.strip(),
-                isbn=isbn.strip() if isbn else None,
-                author=author.strip() if author else None,
-                publisher=publisher.strip() if publisher else None,
-                category_id=category_id,
-                shelf_location=shelf_location.strip() if shelf_location else None,
-                actor=actor,
-            )
-            return Result.success({"book_id": book_id})
-        except Exception as e:
-            return Result.fail(f"Failed to update book: {e}")
+        book_repo.update_book(
+            self.conn,
+            book_id=book_id,
+            title=title.strip(),
+            isbn=isbn.strip() if isbn else None,
+            author=author.strip() if author else None,
+            publisher=publisher.strip() if publisher else None,
+            category_id=category_id,
+            shelf_location=shelf_location.strip() if shelf_location else None,
+            actor=actor,
+        )
+        return Result.success({"book_id": book_id})
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to retire book")
     def retire_book(self, book_id: int, actor: Optional[str] = None) -> Result:
         """Soft-delete book and retire all its copies."""
-        try:
-            book_repo.retire_book(self.conn, book_id=book_id, actor=actor)
-            return Result.success({"book_id": book_id})
-        except Exception as e:
-            return Result.fail(f"Failed to retire book: {e}")
+        book_repo.retire_book(self.conn, book_id=book_id, actor=actor)
+        return Result.success({"book_id": book_id})
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to add copies")
     def add_copies(
         self,
         book_id: int,
@@ -166,17 +152,14 @@ class CatalogService:
             })
         except sqlite3.IntegrityError:
             return Result.fail("One or more barcodes already exist in the system")
-        except Exception as e:
-            return Result.fail(f"Failed to add copies: {e}")
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to fetch copy summary")
     def get_book_copies_summary(self, book_id: int) -> Result:
         """Fetch copy breakdown and active barcodes for a book."""
-        try:
-            summary = book_repo.get_book_copy_breakdown(self.conn, book_id)
-            return Result.success(summary)
-        except Exception as e:
-            return Result.fail(f"Failed to fetch copy summary: {e}")
+        summary = book_repo.get_book_copy_breakdown(self.conn, book_id)
+        return Result.success(summary)
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to adjust total copies")
     def adjust_total_copies(
         self,
         book_id: int,
@@ -207,18 +190,16 @@ class CatalogService:
         if removable < to_remove:
             msg = f"ไม่สามารถลดเหลือ {target_total} เล่มได้ (มีเล่มว่างไม่ติดประวัติยืม {removable} เล่ม, กำลังยืม {summary['on_loan_copies']} เล่ม)"
             return Result.fail(msg)
-        try:
-            removed = book_repo.remove_excess_copies(self.conn, book_id, to_remove, actor=actor)
-            return Result.success({
-                "book_id": book_id,
-                "action": "reduced",
-                "removed_count": len(removed),
-                "removed_barcodes": removed,
-                "total_copies": target_total,
-            })
-        except Exception as e:
-            return Result.fail(f"Failed to reduce copies: {e}")
+        removed = book_repo.remove_excess_copies(self.conn, book_id, to_remove, actor=actor)
+        return Result.success({
+            "book_id": book_id,
+            "action": "reduced",
+            "removed_count": len(removed),
+            "removed_barcodes": removed,
+            "total_copies": target_total,
+        })
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to mark copy")
     def mark_copy(
         self,
         copy_id: int,
@@ -232,34 +213,28 @@ class CatalogService:
             return Result.fail(f"Invalid copy status '{status}'")
         if status == "disposed" and (not reason or not reason.strip()):
             return Result.fail("Disposed status requires a documented reason")
-        try:
-            clean_reason = reason.strip() if reason else None
-            book_repo.mark_copy(self.conn, copy_id=copy_id, new_status=status, reason=clean_reason, actor=actor)
-            return Result.success({"copy_id": copy_id, "status": status})
-        except Exception as e:
-            return Result.fail(f"Failed to mark copy: {e}")
+        clean_reason = reason.strip() if reason else None
+        book_repo.mark_copy(self.conn, copy_id=copy_id, new_status=status, reason=clean_reason, actor=actor)
+        return Result.success({"copy_id": copy_id, "status": status})
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to fetch book")
     def get_book(self, book_id: int) -> Result:
         """Get book info with its list of physical copies."""
-        try:
-            b = book_repo.get_book(self.conn, book_id)
-            if not b:
-                return Result.fail(f"Book {book_id} not found")
-            book_dict = dict(b)
-            copies = book_repo.get_copies_for_book(self.conn, book_id)
-            book_dict["copies"] = [dict(c) for c in copies]
-            return Result.success(book_dict)
-        except Exception as e:
-            return Result.fail(f"Failed to fetch book: {e}")
+        b = book_repo.get_book(self.conn, book_id)
+        if not b:
+            return Result.fail(f"Book {book_id} not found")
+        book_dict = dict(b)
+        copies = book_repo.get_copies_for_book(self.conn, book_id)
+        book_dict["copies"] = [dict(c) for c in copies]
+        return Result.success(book_dict)
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to lookup book by ISBN")
     def get_active_book_by_isbn(self, isbn: str) -> Result[Optional[Dict[str, Any]], str]:
         """Lookup active book by ISBN, returning None if not found."""
-        try:
-            row = book_repo.get_active_book_by_isbn(self.conn, isbn)
-            return Result.success(dict(row) if row else None)
-        except Exception as e:
-            return Result.fail(f"Failed to lookup book by ISBN: {e}")
+        row = book_repo.get_active_book_by_isbn(self.conn, isbn)
+        return Result.success(dict(row) if row else None)
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Catalog search failed")
     def search(
         self,
         query: str,
@@ -268,24 +243,19 @@ class CatalogService:
         offset: int = 0,
     ) -> Result:
         """Search books with FTS5 and optional category filter."""
-        try:
-            rows = book_repo.search_books(
-                self.conn,
-                query=query,
-                category_id=category_id,
-                limit=limit,
-                offset=offset,
-            )
-            return Result.success([dict(r) for r in rows])
-        except Exception as e:
-            return Result.fail(f"Catalog search failed: {e}")
+        rows = book_repo.search_books(
+            self.conn,
+            query=query,
+            category_id=category_id,
+            limit=limit,
+            offset=offset,
+        )
+        return Result.success([dict(r) for r in rows])
 
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to lookup barcode")
     def get_copy_by_barcode(self, barcode: str) -> Result:
         """Lookup physical copy by its unique barcode."""
-        try:
-            row = book_repo.get_copy_by_barcode(self.conn, barcode)
-            if not row:
-                return Result.fail(f"Copy with barcode '{barcode}' not found")
-            return Result.success(dict(row))
-        except Exception as e:
-            return Result.fail(f"Failed to lookup barcode: {e}")
+        row = book_repo.get_copy_by_barcode(self.conn, barcode)
+        if not row:
+            return Result.fail(f"Copy with barcode '{barcode}' not found")
+        return Result.success(dict(row))
