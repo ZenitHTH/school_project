@@ -59,7 +59,7 @@ def _launch(qapp, tmp_path):
     )
     conn.execute(
         "INSERT INTO enrollments (student_id, academic_year, semester, grade_level, room) "
-        "VALUES (1001, 2567, 1, 'ม.3', 2)"
+        "VALUES (1001, 2024, 1, 'ม.3', 2)"
     )
     conn.commit()
     adapter = StudentAdminAdapter(conn)
@@ -162,7 +162,7 @@ def test_student_detail_view_responsive(qapp, tmp_path):
 
     _set_large_typography(win, qapp)
     assert badge.property("implicitHeight") >= 26
-    assert card.property("implicitHeight") >= base_h
+    assert card.property("implicitHeight") > base_h
     conn.close()
 
 

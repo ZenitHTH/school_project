@@ -2,6 +2,9 @@
 
 import os
 import sqlite3
+import zipfile
+
+import pytest
 
 from core.shared.db_transfer.backup import create_pre_import_backup
 from core.shared.db_transfer.manifest import build_manifest, compute_tables_checksum, verify_manifest
@@ -35,7 +38,8 @@ def test_read_sqlite_bundle_rejects_wrong_domain_tamper_and_views(tmp_path):
     conn.commit()
     conn.close()
 
-    assert read_sqlite_bundle(str(bad), expected_domain="books", required_tables=["categories"]).is_err()
+    r_view = read_sqlite_bundle(str(bad), expected_domain="books", required_tables=["categories"])
+    assert r_view.is_err() and "view" in (r_view.error or "").lower()
 
     # Reject triggers too
     trig = tmp_path / "trig.sqlite"
@@ -46,18 +50,21 @@ def test_read_sqlite_bundle_rejects_wrong_domain_tamper_and_views(tmp_path):
     tc.execute("CREATE TRIGGER evil_t AFTER INSERT ON categories BEGIN SELECT 1; END;")
     tc.commit()
     tc.close()
-    assert read_sqlite_bundle(str(trig), expected_domain="books", required_tables=["categories"]).is_err()
+    r_trig = read_sqlite_bundle(str(trig), expected_domain="books", required_tables=["categories"])
+    assert r_trig.is_err() and "trigger" in (r_trig.error or "").lower()
 
     # Tampered row fails SHA-256 verification; wrong domain rejected
     good = tmp_path / "tampered.sqlite"
     write_sqlite_bundle(str(good), build_manifest("books", 1, rows), schemas, rows)
-    assert read_sqlite_bundle(str(good), expected_domain="students", required_tables=["categories"]).is_err()
+    r_dom = read_sqlite_bundle(str(good), expected_domain="students", required_tables=["categories"])
+    assert r_dom.is_err() and "domain" in (r_dom.error or "").lower()
 
     c = sqlite3.connect(good)
     c.execute("UPDATE categories SET name = 'Tampered'")
     c.commit()
     c.close()
-    assert read_sqlite_bundle(str(good), expected_domain="books", required_tables=["categories"]).is_err()
+    r_chk = read_sqlite_bundle(str(good), expected_domain="books", required_tables=["categories"])
+    assert r_chk.is_err() and "checksum" in (r_chk.error or "").lower()
 
 
 def test_create_pre_import_backup_writes_valid_copy(tmp_path):
@@ -145,3 +152,29 @@ def test_manifest_checksum_is_order_independent_for_table_keys():
     m = build_manifest("books", 10, {"a": [(1,)]})
     assert verify_manifest(m, "books", {"a": [(1,)]}).is_ok()
     assert verify_manifest(m, "students", {"a": [(1,)]}).is_err()
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: sqlite_io.py:135 trusts manifest row_counts keys instead of verifying all required_tables")
+def test_read_sqlite_bundle_rejects_manifest_omitting_required_table(tmp_path):
+    out = tmp_path / "partial_manifest.sqlite"
+    schemas = {
+        "categories": "CREATE TABLE categories (category_id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+        "books": "CREATE TABLE books (book_id INTEGER PRIMARY KEY, title TEXT NOT NULL)",
+    }
+    rows = {"categories": [(1, "วิทย์")], "books": [(1, "TamperedBook")]}
+    # Manifest omits 'books' completely from row_counts / checksum
+    manifest = build_manifest("books", 1, {"categories": rows["categories"]})
+    assert write_sqlite_bundle(str(out), manifest, schemas, rows).is_ok()
+
+    res = read_sqlite_bundle(str(out), expected_domain="books", required_tables=["categories", "books"])
+    assert res.is_err()
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: xlsx_io.py:50 only caps xl/workbook.xml, not sheet*.xml uncompressed size")
+def test_read_xlsx_bundle_rejects_sheet_xml_zip_bomb(tmp_path):
+    bomb = tmp_path / "sheet_bomb.xlsx"
+    with zipfile.ZipFile(bomb, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr("xl/workbook.xml", b"<workbook/>")
+        z.writestr("xl/worksheets/sheet1.xml", b"<worksheet>" + (b" " * (11 * 1024 * 1024)) + b"</worksheet>")
+    res = read_xlsx_bundle(str(bomb), required_sheets=["categories"])
+    assert res.is_err() and ("limit" in (res.error or "").lower() or "size" in (res.error or "").lower())

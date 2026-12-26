@@ -30,6 +30,7 @@ def test_chain_logs_each_provider_and_hit(monkeypatch, caplog):
     monkeypatch.setattr(isbn_providers, "_fetch_seed", lambda isbn, timeout: None)
     monkeypatch.setattr(isbn_providers, "_fetch_openlibrary", lambda isbn, timeout: None)
     monkeypatch.setattr(isbn_providers, "_fetch_chulabook", lambda isbn, timeout: META)
+    monkeypatch.setattr(isbn_providers, "_fetch_nain", lambda isbn, timeout: None)
     with caplog.at_level(logging.INFO, logger="smte.isbn"):
         assert fetch_remote_providers(ISBN, timeout=1.0) == META
     msgs = caplog.messages
@@ -44,6 +45,7 @@ def test_chain_logs_final_not_found(monkeypatch, caplog):
     monkeypatch.setattr(isbn_providers, "_fetch_seed", lambda isbn, timeout: None)
     monkeypatch.setattr(isbn_providers, "_fetch_openlibrary", lambda isbn, timeout: None)
     monkeypatch.setattr(isbn_providers, "_fetch_chulabook", lambda isbn, timeout: None)
+    monkeypatch.setattr(isbn_providers, "_fetch_nain", lambda isbn, timeout: None)
     with caplog.at_level(logging.INFO, logger="smte.isbn"):
         assert fetch_remote_providers(ISBN, timeout=0.5) is None
     assert any("not found by any remote provider" in m for m in caplog.messages)

@@ -105,22 +105,23 @@ def test_librarian_adapter_slot_crash_guards(monkeypatch, caplog):
     from apps.librarian_management_app.adapters.librarian_admin_adapter import LibrarianAdminAdapter
 
     conn = sqlite3.connect(":memory:")
-    adapter = LibrarianAdminAdapter(conn)
-    monkeypatch.setattr(adapter.catalog_svc, "add_book", _boom)
-    monkeypatch.setattr(adapter.catalog_svc, "search", _boom)
-    monkeypatch.setattr(adapter.catalog_svc, "get_book", _boom)
-    monkeypatch.setattr("apps.librarian_management_app.adapters.librarian_admin_adapter._validate_input_path", _boom)
-    monkeypatch.setattr("apps.librarian_management_app.adapters.librarian_admin_adapter.apply_qt_app_font", _boom)
+    try:
+        adapter = LibrarianAdminAdapter(conn)
+        monkeypatch.setattr(adapter.catalog_svc, "add_book", _boom)
+        monkeypatch.setattr(adapter.catalog_svc, "search", _boom)
+        monkeypatch.setattr(adapter.catalog_svc, "get_book", _boom)
+        monkeypatch.setattr("apps.librarian_management_app.adapters.librarian_admin_adapter._validate_input_path", _boom)
+        monkeypatch.setattr("apps.librarian_management_app.adapters.librarian_admin_adapter.apply_qt_app_font", _boom)
 
-    with caplog.at_level(logging.ERROR, logger="smte.librarian"):
-        res = json.loads(adapter.addBook("Book"))
-        assert res["ok"] is False and "OperationalError" in res["error"] and res["data"] is None
-        assert json.loads(adapter.searchBooks("x")) == []
-        assert json.loads(adapter.getBook(1)) == {}
-        assert adapter.openLocalFile("/tmp/test.pdf") is False
-        assert adapter.setAppFont("Sarabun", 14) is None
-
-    conn.close()
+        with caplog.at_level(logging.ERROR, logger="smte.librarian"):
+            res = json.loads(adapter.addBook("Book"))
+            assert res["ok"] is False and "OperationalError" in res["error"] and res["data"] is None
+            assert json.loads(adapter.searchBooks("x")) == []
+            assert json.loads(adapter.getBook(1)) == {}
+            assert adapter.openLocalFile("/tmp/test.pdf") is False
+            assert adapter.setAppFont("Sarabun", 14) is None
+    finally:
+        conn.close()
     assert sum(1 for r in caplog.records if r.name == "smte.librarian" and r.exc_info) >= 5
 
 
@@ -129,25 +130,26 @@ def test_student_adapter_and_mixin_slot_crash_guards(monkeypatch, caplog):
     from apps.student_management_app.adapters.student_admin_adapter import StudentAdminAdapter
 
     conn = sqlite3.connect(":memory:")
-    adapter = StudentAdminAdapter(conn)
-    monkeypatch.setattr(adapter.student_svc, "update_status", _boom)
-    monkeypatch.setattr(adapter.student_svc, "search", _boom)
-    monkeypatch.setattr(adapter.student_svc, "get", _boom)
-    monkeypatch.setattr(adapter.student_svc, "count", _boom)
-    monkeypatch.setattr(adapter.settings_svc, "load_settings", _boom)
-    monkeypatch.setattr("apps.student_management_app.adapters.student_admin_adapter.apply_qt_app_font", _boom)
+    try:
+        adapter = StudentAdminAdapter(conn)
+        monkeypatch.setattr(adapter.student_svc, "update_status", _boom)
+        monkeypatch.setattr(adapter.student_svc, "search", _boom)
+        monkeypatch.setattr(adapter.student_svc, "get", _boom)
+        monkeypatch.setattr(adapter.student_svc, "count", _boom)
+        monkeypatch.setattr(adapter.settings_svc, "load_settings", _boom)
+        monkeypatch.setattr("apps.student_management_app.adapters.student_admin_adapter.apply_qt_app_font", _boom)
 
-    with caplog.at_level(logging.ERROR, logger="smte"):
-        res = json.loads(adapter.updateStatus(1, "active"))
-        assert res["ok"] is False and "OperationalError" in res["error"] and res["data"] is None
-        assert json.loads(adapter.searchStudents("a")) == []
-        assert json.loads(adapter.getStudent(1)) == {}
-        assert adapter.countStudents("a") == 0
-        settings_res = json.loads(adapter.loadSettings())
-        assert settings_res["ok"] is False and "OperationalError" in settings_res["error"]
-        assert adapter.setAppFont("Sarabun", 14) is None
-
-    conn.close()
+        with caplog.at_level(logging.ERROR, logger="smte"):
+            res = json.loads(adapter.updateStatus(1, "active"))
+            assert res["ok"] is False and "OperationalError" in res["error"] and res["data"] is None
+            assert json.loads(adapter.searchStudents("a")) == []
+            assert json.loads(adapter.getStudent(1)) == {}
+            assert adapter.countStudents("a") == 0
+            settings_res = json.loads(adapter.loadSettings())
+            assert settings_res["ok"] is False and "OperationalError" in settings_res["error"]
+            assert adapter.setAppFont("Sarabun", 14) is None
+    finally:
+        conn.close()
     assert any(r.name == "smte.student" and r.exc_info for r in caplog.records)
     assert any(r.name == "smte.adapter" and r.exc_info for r in caplog.records)
 
@@ -170,13 +172,16 @@ def test_booth_adapter_slot_crash_guards(monkeypatch, caplog):
     adapter = BoothAdapter(client=BrokenClient(), auto_discover=False)  # type: ignore[arg-type]
     monkeypatch.setattr("core.shared.settings_adapter_mixin.apply_qt_app_font", _boom)
 
-    with caplog.at_level(logging.ERROR, logger="smte"):
-        assert adapter.isDatabaseEmpty() is True
-        assert json.loads(adapter.searchBooks("q")) == []
-        assert json.loads(adapter.getConnectionStatus()) == {}
-        co = json.loads(adapter.checkout(1, "BC-1"))
-        assert co["ok"] is False and "OperationalError" in co["error"] and co["data"] is None
-        assert adapter.setAppFont("Sarabun", 14) is None
+    try:
+        with caplog.at_level(logging.ERROR, logger="smte"):
+            assert adapter.isDatabaseEmpty() is True
+            assert json.loads(adapter.searchBooks("q")) == []
+            assert json.loads(adapter.getConnectionStatus()) == {}
+            co = json.loads(adapter.checkout(1, "BC-1"))
+            assert co["ok"] is False and "OperationalError" in co["error"] and co["data"] is None
+            assert adapter.setAppFont("Sarabun", 14) is None
+    finally:
+        adapter.close()
 
     assert sum(1 for r in caplog.records if r.name == "smte.booth" and r.exc_info) >= 4
     assert any(r.name == "smte.adapter" and r.exc_info for r in caplog.records)

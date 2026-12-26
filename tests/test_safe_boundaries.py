@@ -26,7 +26,7 @@ QtObject {
 
 @pytest.fixture(scope="module")
 def qapp():
-    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     return QGuiApplication.instance() or QGuiApplication(sys.argv)
 
 

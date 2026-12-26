@@ -176,8 +176,18 @@ def test_booth_main_resolves_env_and_discovery(tmp_path, monkeypatch):
         "apps.booth_app.main.discover_librarian",
         lambda: {"host": "10.0.0.5", "port": 8770, "version": "1.0.0"},
     )
-    cfg = resolve_booth_lan_config(cfg_path)
+    cfg = resolve_booth_lan_config(cfg_path, discover=True)
     assert cfg == {"host": "10.0.0.5", "port": 8770, "token": DEFAULT_BOOTH_TOKEN}
+
+    # GUI startup passes discover=False so startup never blocks on UDP broadcast
+    called = []
+    monkeypatch.setattr(
+        "apps.booth_app.main.discover_librarian",
+        lambda: (called.append(1) or {"host": "10.0.0.5", "port": 8770, "version": "1.0.0"}),
+    )
+    cfg_gui = resolve_booth_lan_config(cfg_path, discover=False)
+    assert cfg_gui == {"host": "", "port": DEFAULT_LAN_PORT, "token": DEFAULT_BOOTH_TOKEN}
+    assert called == []
 
     monkeypatch.setenv("BOOTH_SERVER_HOST", "192.168.10.2")
     monkeypatch.setenv("BOOTH_SERVER_PORT", "9090")
@@ -206,48 +216,49 @@ def test_booth_qml_lan_banner_and_settings_dialog(live_server, tmp_path, monkeyp
     engine = QQmlApplicationEngine()
     warnings = []
     engine.warnings.connect(lambda ws: warnings.extend([w.toString() for w in ws]))
-    engine.addImportPath(os.path.abspath("apps/common_qml"))
-    engine.addImportPath(os.path.abspath("apps"))
-    engine.rootContext().setContextProperty("boothAdapter", adapter)
-    engine.load(os.path.abspath("apps/booth_app/qml/Main.qml"))
-    assert len(engine.rootObjects()) > 0
-    window = engine.rootObjects()[0]
-    app.processEvents()
+    try:
+        engine.addImportPath(os.path.abspath("apps/common_qml"))
+        engine.addImportPath(os.path.abspath("apps"))
+        engine.rootContext().setContextProperty("boothAdapter", adapter)
+        engine.load(os.path.abspath("apps/booth_app/qml/Main.qml"))
+        assert len(engine.rootObjects()) > 0
+        window = engine.rootObjects()[0]
+        app.processEvents()
 
-    for name in (
-        "lanStatusBanner", "btnLanSettings", "lanSettingsDialog",
-        "lanHostInput", "lanPortInput", "lanTokenInput", "btnAutoDiscover",
-    ):
-        assert window.findChild(QObject, name) is not None, f"Missing {name}"
+        for name in (
+            "lanStatusBanner", "btnLanSettings", "lanSettingsDialog",
+            "lanHostInput", "lanPortInput", "lanTokenInput", "btnAutoDiscover",
+        ):
+            assert window.findChild(QObject, name) is not None, f"Missing {name}"
 
-    status_text = window.findChild(QObject, "lanStatusText").property("text")
-    assert "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์" in status_text
+        status_text = window.findChild(QObject, "lanStatusText").property("text")
+        assert "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์" in status_text
 
-    monkeypatch.setattr(
-        "apps.booth_app.adapters.booth_adapter.discover_librarian",
-        lambda: {"host": "127.0.0.1", "port": server.port, "version": "1.0.0"},
-    )
-    QMetaObject.invokeMethod(window, "openLanSettings", Qt.DirectConnection)
-    assert window.findChild(QObject, "lanTokenInput").property("text") == ""
-    QMetaObject.invokeMethod(window, "runAutoDiscover", Qt.DirectConnection)
-    window.findChild(QObject, "lanTokenInput").setProperty("text", "secret-tok")
-    QMetaObject.invokeMethod(window, "applyLanSettings", Qt.DirectConnection)
-    app.processEvents()
+        monkeypatch.setattr(
+            "apps.booth_app.adapters.booth_adapter.discover_librarian",
+            lambda: {"host": "127.0.0.1", "port": server.port, "version": "1.0.0"},
+        )
+        QMetaObject.invokeMethod(window, "openLanSettings", Qt.DirectConnection)
+        assert window.findChild(QObject, "lanTokenInput").property("text") == ""
+        QMetaObject.invokeMethod(window, "runAutoDiscover", Qt.DirectConnection)
+        window.findChild(QObject, "lanTokenInput").setProperty("text", "secret-tok")
+        QMetaObject.invokeMethod(window, "applyLanSettings", Qt.DirectConnection)
+        app.processEvents()
 
-    assert "เชื่อมต่อเซิร์ฟเวอร์: 127.0.0.1" in window.findChild(QObject, "lanStatusText").property("text")
+        assert "เชื่อมต่อเซิร์ฟเวอร์: 127.0.0.1" in window.findChild(QObject, "lanStatusText").property("text")
 
-    QMetaObject.invokeMethod(window, "openLanSettings", Qt.DirectConnection)
-    assert window.findChild(QObject, "lanTokenInput").property("text") == ""
-    QMetaObject.invokeMethod(window, "applyLanSettings", Qt.DirectConnection)
-    app.processEvents()
-    assert adapter.client.token == "secret-tok"
-    assert "เชื่อมต่อเซิร์ฟเวอร์: 127.0.0.1" in window.findChild(QObject, "lanStatusText").property("text")
-    ref_errors = [w for w in warnings if "ReferenceError" in w or "TypeError" in w]
-    assert not ref_errors, f"Unexpected QML errors: {ref_errors}"
-
-    adapter.close()
-    engine.deleteLater()
-    app.processEvents()
+        QMetaObject.invokeMethod(window, "openLanSettings", Qt.DirectConnection)
+        assert window.findChild(QObject, "lanTokenInput").property("text") == ""
+        QMetaObject.invokeMethod(window, "applyLanSettings", Qt.DirectConnection)
+        app.processEvents()
+        assert adapter.client.token == "secret-tok"
+        assert "เชื่อมต่อเซิร์ฟเวอร์: 127.0.0.1" in window.findChild(QObject, "lanStatusText").property("text")
+        ref_errors = [w for w in warnings if "ReferenceError" in w or "TypeError" in w]
+        assert not ref_errors, f"Unexpected QML errors: {ref_errors}"
+    finally:
+        adapter.close()
+        engine.deleteLater()
+        app.processEvents()
 
 
 def test_booth_adapter_auto_rediscovers_when_server_starts_later_or_ip_changes(tmp_path, monkeypatch):
@@ -293,18 +304,20 @@ def test_booth_qml_has_lan_reconnect_timer():
         auto_discover=False,
     )
     engine = QQmlApplicationEngine()
-    engine.addImportPath(os.path.abspath("apps/common_qml"))
-    engine.addImportPath(os.path.abspath("apps"))
-    engine.rootContext().setContextProperty("boothAdapter", adapter)
-    engine.load(os.path.abspath("apps/booth_app/qml/Main.qml"))
-    assert len(engine.rootObjects()) > 0
-    window = engine.rootObjects()[0]
-    timer = window.findChild(QObject, "lanReconnectTimer")
-    assert timer is not None
-    assert timer.property("interval") == 5000
-    adapter.close()
-    engine.deleteLater()
-    app.processEvents()
+    try:
+        engine.addImportPath(os.path.abspath("apps/common_qml"))
+        engine.addImportPath(os.path.abspath("apps"))
+        engine.rootContext().setContextProperty("boothAdapter", adapter)
+        engine.load(os.path.abspath("apps/booth_app/qml/Main.qml"))
+        assert len(engine.rootObjects()) > 0
+        window = engine.rootObjects()[0]
+        timer = window.findChild(QObject, "lanReconnectTimer")
+        assert timer is not None
+        assert timer.property("interval") == 5000
+    finally:
+        adapter.close()
+        engine.deleteLater()
+        app.processEvents()
 
 
 def _make_catalog_conn() -> tuple[sqlite3.Connection, int, int]:

@@ -4,7 +4,7 @@ from data.db import get_connection
 from data.migrate import apply_migrations
 from data.repositories import student_repo, enrollment_repo, book_repo, loan_repo
 from data.sync.export import export_snapshot
-from data.sync.diff import compute_diff
+from data.sync.diff import diff_snapshot_data, load_snapshot_data
 from data.sync.apply import apply_sync
 
 
@@ -54,7 +54,7 @@ def test_sync_lifecycle_with_id_renumbering_and_loans(sync_env):
     copy_ids = book_repo.add_copies(l_conn, book_id, barcodes=["SCI-99"])
     loan_id = loan_repo.create_loan(
         l_conn, copy_id=copy_ids[0], student_id=1001,
-        borrowed_at="2026-09-01T08:00:00", due_at="2026-09-15T08:00:00"
+        borrowed_at="2026-09-01T08:00:00+00:00", due_at="2026-09-15T08:00:00+00:00"
     )
 
     # 3. In student.sqlite:
@@ -71,8 +71,9 @@ def test_sync_lifecycle_with_id_renumbering_and_loans(sync_env):
     assert res_export.ok is True
     assert res_export.data["student_count"] == 3
 
-    # 5. Compute diff on library.sqlite
-    res_diff = compute_diff(snap_path, l_conn)
+    # 5. Compute diff on library.sqlite using production load_snapshot_data + diff_snapshot_data
+    snap_data = load_snapshot_data(snap_path)
+    res_diff = diff_snapshot_data(snap_data, l_conn)
     assert res_diff.ok is True
     summary = res_diff.data["summary"]
 
@@ -91,18 +92,21 @@ def test_sync_lifecycle_with_id_renumbering_and_loans(sync_env):
     assert cur.fetchone()["status"] == "transferred_out"
 
     cur.execute("SELECT full_name FROM students WHERE student_id = 1003")
-    assert cur.fetchone() is not None
+    assert cur.fetchone()["full_name"] == "มานะ อดทน"
 
-    cur.execute("SELECT student_id FROM students WHERE student_id = 1999")
-    assert cur.fetchone() is not None
+    cur.execute("SELECT full_name FROM students WHERE student_id = 1999")
+    assert cur.fetchone()["full_name"] == "สมชาย สบายดี"
 
     # Crucial check: verify loan for student 1001 was re-linked to 1999!
     loan_record = loan_repo.get_loan(l_conn, loan_id)
     assert loan_record["student_id"] == 1999
 
-    # Verify sync_state
+    # Verify sync_state and sync.import activity_log entry
     cur.execute("SELECT value FROM sync_state WHERE key = 'last_synced_at'")
-    assert cur.fetchone() is not None
+    last_sync_val = cur.fetchone()["value"]
+    assert last_sync_val and "T" in last_sync_val
+    sync_log = cur.execute("SELECT action FROM activity_log WHERE action = 'sync.import'").fetchone()
+    assert sync_log is not None
 
 
 def test_apply_sync_opens_snapshot_once(sync_env, monkeypatch):
@@ -150,4 +154,23 @@ def test_export_snapshot_selects_latest_enrollment_by_term_order(sync_env):
     row = snap.execute("SELECT academic_year, semester, room FROM enrollments WHERE student_id = 3001").fetchone()
     snap.close()
     assert (row["academic_year"], row["semester"], row["room"]) == (2026, 2, 4)
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: data/sync/export.py:123 calls record_activity without committing source conn")
+def test_export_snapshot_commits_sync_export_activity_log(tmp_path):
+    db_path = str(tmp_path / "student_src.sqlite")
+    snap_path = str(tmp_path / "snap_commit.sqlite")
+    s_conn = get_connection(db_path, pin="111111")
+    apply_migrations(s_conn)
+    res = export_snapshot(s_conn, snap_path, actor="Admin")
+    assert res.ok is True
+    # Close without caller manually calling s_conn.commit()
+    s_conn.close()
+
+    verify_conn = get_connection(db_path, pin="111111")
+    try:
+        row = verify_conn.execute("SELECT action FROM activity_log WHERE action = 'sync.export'").fetchone()
+        assert row is not None
+    finally:
+        verify_conn.close()
 

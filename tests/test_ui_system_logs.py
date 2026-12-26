@@ -18,7 +18,6 @@ from PySide6.QtQuickControls2 import QQuickStyle
 
 @pytest.fixture(scope="session")
 def qapp():
-    QQuickStyle.setStyle("Fusion")
     return QGuiApplication.instance() or QGuiApplication(sys.argv)
 
 
@@ -193,7 +192,7 @@ def test_system_logs_tab_populates_entries_and_crash_banner(qapp):
     assert crash_banner.property("visible") is True
     assert "RuntimeError: boom" in crash_excerpt.property("text")
 
-    # Render a frame and verify severity badge styling + dynamic heights across levels
+    # Warm up QML scene before instantiating standalone delegate items
     win.grabWindow()
     _pump(qapp)
     sys_list = root.findChild(QObject, "systemLogList")

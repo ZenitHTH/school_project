@@ -2,6 +2,8 @@
 
 import sqlite3
 
+import pytest
+
 from core.library.services.book_transfer_service import (
     apply_books_import,
     export_books_db,
@@ -60,8 +62,22 @@ def test_books_sqlite_and_xlsx_export_preview_merge(tmp_path):
     assert dup_prev.is_ok()
     assert dup_prev.unwrap()["new_books"] == 0
     assert dup_prev.unwrap()["new_copies"] == 0
-    src.close()
-    dst.close()
+
+    # Applying XLSX merge into a fresh DB also populates books and copies
+    dst2_db = tmp_path / "dst2.sqlite"
+    dst2 = get_connection(str(dst2_db), pin="123456")
+    try:
+        apply_migrations(dst2)
+        xl_applied = apply_books_import(
+            dst2, str(tmp_path / "books_export.xlsx"), mode="merge", db_path=str(dst2_db), actor="TEST"
+        )
+        assert xl_applied.is_ok(), xl_applied.error
+        assert len(book_repo.search_books(dst2, "ฟิสิกส์")) == 1
+        assert dst2.execute("SELECT COUNT(*) FROM book_copies").fetchone()[0] == 2
+    finally:
+        dst2.close()
+        src.close()
+        dst.close()
 
 
 def test_books_replace_blocked_with_active_loans_and_unpaid_fines(tmp_path):
@@ -104,6 +120,35 @@ def test_books_replace_blocked_with_active_loans_and_unpaid_fines(tmp_path):
 
     empty_conn.close()
     conn.close()
+
+
+@pytest.mark.xfail(strict=True, reason="Pending decision/fix: replace wipes returned loans & paid fines")
+def test_books_replace_preserves_returned_loans_and_paid_fines(tmp_path):
+    db_file = tmp_path / "hist.sqlite"
+    conn = get_connection(str(db_file), pin="123456")
+    empty_conn = get_connection(str(tmp_path / "empty_hist.sqlite"), pin="123456")
+    try:
+        apply_migrations(conn)
+        apply_migrations(empty_conn)
+        _seed_books(conn)
+        conn.execute("INSERT INTO students (student_id, full_name, status) VALUES (1001, 'Test Student', 'active')")
+        conn.execute(
+            "INSERT INTO loans (copy_id, student_id, borrowed_at, due_at, returned_at, status) "
+            "VALUES (1, 1001, '2026-11-01T00:00:00Z', '2026-11-15T00:00:00Z', '2026-11-16T00:00:00Z', 'returned')"
+        )
+        conn.execute("INSERT INTO fines (loan_id, amount, reason, paid, paid_at) VALUES (1, 20.0, 'Overdue', 1, '2026-11-17T00:00:00Z')")
+        conn.commit()
+
+        empty_bundle = tmp_path / "empty_hist_bundle.sqlite"
+        assert export_books_db(empty_conn, str(empty_bundle), fmt="sqlite").is_ok()
+
+        res_ok = apply_books_import(conn, str(empty_bundle), mode="replace", db_path=str(db_file), actor="TEST")
+        assert res_ok.is_ok(), res_ok.error
+        assert conn.execute("SELECT COUNT(*) FROM loans WHERE status = 'returned'").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM fines WHERE paid = 1").fetchone()[0] == 1
+    finally:
+        empty_conn.close()
+        conn.close()
 
 
 def test_books_merge_preserves_on_loan_copy_and_matches_normalized_isbn(tmp_path):
@@ -179,9 +224,15 @@ def test_books_export_with_circulation_and_file_uri_and_null_thai_fields(tmp_pat
     conn.commit()
 
     # Active reservation blocks replace
-    out_uri = (tmp_path / "circ_export.sqlite").as_uri()
+    out_path = tmp_path / "circ_export.sqlite"
+    out_uri = out_path.as_uri()
     exp = export_books_db(conn, out_uri, fmt="sqlite", include_circulation=True)
     assert exp.is_ok(), exp.error
+    exp_conn = sqlite3.connect(str(out_path))
+    try:
+        assert exp_conn.execute("SELECT COUNT(*) FROM reservations").fetchone()[0] == 1
+    finally:
+        exp_conn.close()
     assert apply_books_import(conn, out_uri, mode="replace", db_path=str(db_file)).is_err()
 
     # Thai title & NULL fields round-trip cleanly via XLSX merge into fresh DB

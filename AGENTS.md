@@ -6,7 +6,7 @@ This file instructs AI coding assistants on how to navigate, maintain, and contr
 
 ## 1. Project Context
 - **Domain**: School student registry, library circulation desk, and self-service kiosk system.
-- **Tech Stack**: Python 3.14, PySide6 (Qt Quick/QML), SQLite with FTS5 trigram, OpenPyXL, ReportLab.
+- **Tech Stack**: Python 3.14 (CI tests on Python 3.12), PySide6 (Qt Quick/QML), SQLite with FTS5 trigram, OpenPyXL, PyThaiNLP (`newmm` tokenizer), stdlib PDF 1.4 + Qt `QPdfWriter` (no ReportLab).
 - **Root Wiki**: All high-level architectures, schemas, and API references reside in `wiki/index.md`.
 
 ---
@@ -33,5 +33,8 @@ This file instructs AI coding assistants on how to navigate, maintain, and contr
 ## 4. Ingest & Maintenance Workflow
 When new features or architectural modifications are made:
 1. Implement and verify code via pytest.
-2. Update the relevant markdown page in `wiki/`.
-3. Append a short summary entry to `wiki/log.md`.
+2. Update the relevant markdown page(s) in `wiki/`:
+   - Refresh `last_synced: <commit>` in YAML frontmatter.
+   - Maintain bidirectional `[[wiki/path/without-md|Human Title]]` links and `## Related Pages` footers.
+   - Record real caveats under `## Known Caveats / Code Drift` rather than assuming unverified fixes.
+3. Append a short summary entry to `wiki/log.md` (rotate older quarters to `wiki/logs/archive-YYYY.md` when `wiki/log.md` grows past ~300 lines).

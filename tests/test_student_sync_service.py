@@ -378,10 +378,47 @@ def test_error_paths_missing_bad_ext_corrupt_xlsx_and_db_failure(lib_db, tmp_pat
     assert not preview_student_sync(conn, str(good_xlsx)).ok
 
     # Force preview/apply exception handling
-    monkeypatch.setattr("core.student.services.student_sync_service._build_preview_payload", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("err")))
-    assert not preview_student_sync(conn, str(tmp_path / "missing.xlsx")).ok or True
-    # Restore loader to test _build_preview_payload exception in preview and apply
     monkeypatch.undo()
     monkeypatch.setattr("core.student.services.student_sync_service._build_preview_payload", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("err")))
     assert not preview_student_sync(conn, str(good_xlsx)).ok
     assert not apply_student_sync(conn, str(good_xlsx)).ok
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: student_sync_apply._refresh_aux_tables wipes aux tables on SQLite replace")
+def test_replace_mode_sqlite_snapshot_preserves_aux_tables(lib_db, tmp_path):
+    conn, db_path = lib_db
+    _seed_student(conn, 1001, "นายเดิม ย้ายห้อง", status="active")
+    conn.execute(
+        "INSERT INTO room_changes (student_id, old_room, new_room, change_date, note) "
+        "VALUES (1001, '1', '2', '2026-06-01', 'rebalance')"
+    )
+    conn.commit()
+
+    s_conn = get_connection(str(tmp_path / "src_aux.sqlite"), pin="111111")
+    apply_migrations(s_conn)
+    _seed_student(s_conn, 1001, "นายเดิม ย้ายห้อง", status="active")
+    snap_path = str(tmp_path / "aux_snap.sqlite")
+    assert export_snapshot(s_conn, snap_path).ok
+    s_conn.close()
+
+    res = apply_student_sync(conn, snap_path, mode="replace", db_path=str(db_path))
+    assert res.ok, res.error
+    aux_count = conn.execute("SELECT COUNT(*) FROM room_changes WHERE student_id = 1001").fetchone()[0]
+    assert aux_count == 1
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: preview_student_sync reports target_status='active' for missing_policy='keep' in replace mode even though apply demotes/deletes")
+def test_replace_mode_preview_target_status_matches_apply(lib_db, tmp_path):
+    conn, db_path = lib_db
+    _seed_student(conn, 2001, "นายหาย แทนที่", status="active")
+    xlsx_path = tmp_path / "replace_keep.xlsx"
+    _make_roster_xlsx(xlsx_path, m1_rows=[(1, 2002, "นายใหม่ แทนที่", None)])
+
+    prev = preview_student_sync(conn, str(xlsx_path), mode="replace", missing_policy="keep")
+    assert prev.ok, prev.error
+    missing_item = next(m for m in prev.data["missing"] if m["student_id"] == 2001)
+
+    res = apply_student_sync(conn, str(xlsx_path), mode="replace", missing_policy="keep", db_path=str(db_path))
+    assert res.ok, res.error
+    actual_status = student_repo.get_student_status(conn, 2001)
+    assert missing_item["target_status"] == actual_status

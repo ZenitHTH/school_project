@@ -119,6 +119,37 @@ def test_librarian_main_lan_helpers_and_env_config(tmp_path, monkeypatch):
             lib_main._stop_lan_services(server, responder)
 
         assert lib_main._parse_port("not-a-number", DEFAULT_LAN_PORT) == DEFAULT_LAN_PORT
+        # School LAN is a trusted private Class C network; default token is intentionally "123456".
         assert DEFAULT_BOOTH_TOKEN == "123456"
     finally:
+        conn.close()
+
+
+def test_librarian_main_create_lan_manager_env_overrides(tmp_path, monkeypatch):
+    from apps.librarian_management_app import main as lib_main
+
+    conn = _seed_db(str(tmp_path / "mgr_lib.sqlite"), check_same_thread=False)
+    cfg_path = str(tmp_path / "lan_server_config.json")
+    monkeypatch.setenv("LIBRARIAN_LAN_CONFIG_PATH", cfg_path)
+    monkeypatch.setenv("LIBRARIAN_LAN_DISABLED", "1")
+    mgr_disabled = lib_main._create_lan_manager(conn)
+    try:
+        assert mgr_disabled.lan_server is None
+        assert mgr_disabled.discovery_responder is None
+    finally:
+        mgr_disabled.stop()
+
+    monkeypatch.delenv("LIBRARIAN_LAN_DISABLED", raising=False)
+    monkeypatch.setenv("LIBRARIAN_LAN_PORT", "0")
+    monkeypatch.setenv("LIBRARIAN_DISCOVERY_PORT", "0")
+    monkeypatch.setenv("BOOTH_SERVER_TOKEN", "mgr-tok")
+    mgr = lib_main._create_lan_manager(conn)
+    try:
+        assert mgr.lan_server is not None
+        assert mgr.discovery_responder is not None
+        assert mgr.lan_server.token == "mgr-tok"
+        assert mgr.lan_server.port > 0
+        assert mgr.discovery_responder.http_port == mgr.lan_server.port
+    finally:
+        mgr.stop()
         conn.close()

@@ -107,10 +107,8 @@ def test_edit_book_dialog_inputs_minimum_dimensions(qapp):
 def test_student_detail_and_sync_views_inputs(qapp):
     """Verify StudentDetailView and StudentSyncView inputs have proper sizing and contrast."""
     _e1, stu_root = _load_view("apps/student_management_app/qml/views/StudentDetailView.qml")
-    direct_inp = stu_root.findChild(object, "directIdInput") or [
-        c for c in stu_root.findChildren(object) if "TextField" in c.metaObject().className()
-    ][0]
-    assert direct_inp is not None
+    direct_inp = stu_root.findChild(object, "directIdInput")
+    assert direct_inp is not None, "directIdInput not found in StudentDetailView.qml"
     assert direct_inp.property("implicitHeight") >= 36
 
     _e2, sync_root = _load_view("apps/librarian_management_app/qml/views/StudentSyncView.qml")
@@ -120,23 +118,27 @@ def test_student_detail_and_sync_views_inputs(qapp):
 
 
 def test_barcode_fields_adversarial_scaling(qapp):
-    """Verify fields stay >= 36px under 0.35x scale and expand gracefully under 1.5x scale."""
+    """Verify fields stay >= 38px at tiny font size (5px) and expand at large font size (22px)."""
     _engine, root = _load_view("apps/librarian_management_app/qml/views/BarcodeGeneratorView.qml")
-    title_inp = root.findChild(object, "genBookTitle")
+    try:
+        title_inp = root.findChild(object, "genBookTitle")
 
-    # Extreme downscaling
-    font = title_inp.property("font")
-    font.setPixelSize(5)
-    title_inp.setProperty("font", font)
-    qapp.processEvents()
-    assert title_inp.property("implicitHeight") >= 38
-    assert title_inp.property("background").property("implicitHeight") >= 38
+        # Extreme small font size
+        font = title_inp.property("font")
+        font.setPixelSize(5)
+        title_inp.setProperty("font", font)
+        qapp.processEvents()
+        assert title_inp.property("implicitHeight") >= 38
+        assert title_inp.property("background").property("implicitHeight") >= 38
 
-    # Extreme upscaling
-    font.setPixelSize(22)
-    title_inp.setProperty("font", font)
-    qapp.processEvents()
-    assert title_inp.property("implicitHeight") >= 48
+        # Extreme large font size
+        font.setPixelSize(22)
+        title_inp.setProperty("font", font)
+        qapp.processEvents()
+        assert title_inp.property("implicitHeight") >= 48
+    finally:
+        _engine.deleteLater()
+        qapp.processEvents()
 
 
 def test_barcode_generator_buttons_and_combo_dimensions(qapp):
@@ -160,9 +162,12 @@ def test_styled_text_input_component(qapp):
     assert item.property("leftPadding") == 12
     assert item.property("rightPadding") == 12
     val, _err = QQmlExpression(_engine.rootContext(), item, "verticalAlignment").evaluate()
-    assert val in (4, 128)
+    # Qt.AlignVCenter == 128 (4 is Qt.AlignHCenter)
+    assert val == 128, f"Expected Qt.AlignVCenter (128), got {val}"
     bg = item.property("background")
     assert bg is not None and bg.property("implicitHeight") >= 38
+    _engine.deleteLater()
+    qapp.processEvents()
 
 
 def test_no_isbn_checkbox_locks_field(qapp):

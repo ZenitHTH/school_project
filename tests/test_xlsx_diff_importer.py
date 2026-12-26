@@ -17,18 +17,18 @@ def conn():
 
 
 def test_xlsx_diff_categorization_and_atomic_apply(conn):
-    # Seed initial student 101 and existing enrollment in 2566
+    # Seed initial student 101 and existing enrollment in CE 2023 (BE 2566)
     conn.execute(
         "INSERT INTO students (student_id, national_id, full_name, first_name, last_name, status) "
         "VALUES (101, '111', 'นายเดิม แท้', 'เดิม', 'แท้', 'active')"
     )
     conn.execute(
         "INSERT INTO enrollments (id, student_id, academic_year, semester, grade_level, room) "
-        "VALUES (1, 101, 2566, 2, 'ม.1', 1)"
+        "VALUES (1, 101, 2023, 2, 'ม.1', 1)"
     )
     conn.commit()
 
-    # Mocked parsed rows from a new yearly xlsx roster
+    # Mocked parsed rows matching roster_parser.split_name output ("M" / "F")
     parsed_rows = [
         # Student 101 promoted from ม.1 room 1 to ม.2 room 1
         {
@@ -38,7 +38,7 @@ def test_xlsx_diff_categorization_and_atomic_apply(conn):
             "first_name": "เดิม",
             "last_name": "แท้",
             "full_name": "นายเดิม แท้",
-            "gender": "ชาย",
+            "gender": "M",
             "grade_level": "ม.2",
             "room": 1,
             "track": "วิทย์-คณิต",
@@ -51,7 +51,7 @@ def test_xlsx_diff_categorization_and_atomic_apply(conn):
             "first_name": "ใหม่",
             "last_name": "สุข",
             "full_name": "เด็กหญิงใหม่ สุข",
-            "gender": "หญิง",
+            "gender": "F",
             "grade_level": "ม.1",
             "room": 1,
             "track": None,
@@ -198,7 +198,7 @@ def test_xlsx_diff_warnings_on_conflict_and_missing(conn):
             "first_name": "ใหม่",
             "last_name": "แท้",
             "full_name": "นายใหม่ แท้",
-            "gender": "ชาย",
+            "gender": "M",
             "grade_level": "ม.1",
             "room": 1,
             "track": None,
@@ -260,5 +260,39 @@ def test_xlsx_diff_rollover_same_room_ce_year_and_prefix_update(conn):
     stu = conn.execute("SELECT prefix, first_name, last_name, full_name FROM students WHERE student_id = 301").fetchone()
     assert stu["prefix"] == "นาย"
     assert stu["full_name"] == "นายกิตติ สุขใจ"
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: calculate_xlsx_diff appends duplicate student_id rows without deduplication")
+def test_xlsx_diff_deduplicates_duplicate_student_ids(conn):
+    dup_row = {
+        "student_id": 888, "national_id": "111", "prefix": "นาย",
+        "first_name": "ซ้ำ", "last_name": "สองรอบ", "full_name": "นายซ้ำ สองรอบ",
+        "gender": "M", "grade_level": "ม.1", "room": 1, "track": None,
+    }
+    with patch("core.importers.xlsx_diff_importer.parse_roster_sheets", return_value=[dup_row, dict(dup_row)]):
+        res = calculate_xlsx_diff(conn, "dummy.xlsx", academic_year=2025, semester=1)
+    assert res.ok
+    assert len(res.data["new_students"]) == 1
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: xlsx_diff_importer._apply_name_updates skips student_name_changes audit insert")
+def test_apply_xlsx_diff_logs_student_name_changes(conn):
+    conn.execute(
+        "INSERT INTO students (student_id, prefix, first_name, last_name, full_name, gender, status) "
+        "VALUES (302, 'เด็กชาย', 'เดิม', 'ชื่อ', 'เด็กชายเดิม ชื่อ', 'M', 'active')"
+    )
+    conn.commit()
+    diff = {
+        "new_students": [],
+        "grade_room_changes": [],
+        "identity_conflicts": [{
+            "student_id": 302, "db_name": "เด็กชายเดิม ชื่อ", "file_name": "นายใหม่ ชื่อ",
+            "prefix": "นาย", "first_name": "ใหม่", "last_name": "ชื่อ", "gender": "M",
+        }],
+    }
+    res = apply_xlsx_diff(conn, diff, academic_year=2025, semester=1, actor="Admin")
+    assert res.ok
+    cnt = conn.execute("SELECT COUNT(*) FROM student_name_changes WHERE student_id = 302").fetchone()[0]
+    assert cnt == 1
 
 

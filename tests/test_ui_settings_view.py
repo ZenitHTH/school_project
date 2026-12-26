@@ -14,6 +14,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
+from core.shared.settings_service import SettingsService
 from data.db import get_connection
 from data.migrate import apply_migrations
 from apps.librarian_management_app.adapters.librarian_admin_adapter import LibrarianAdminAdapter
@@ -43,8 +44,9 @@ def settings_comp(qapp):
 def _launch_app(qapp, tmp_path, db_name, qml_file, adapter_name, adapter_cls):
     conn = get_connection(str(tmp_path / f"{db_name}.sqlite"), pin="123456")
     apply_migrations(conn)
+    settings = SettingsService(str(tmp_path / f"{db_name}_settings.json"))
     engine = QQmlApplicationEngine()
-    engine.rootContext().setContextProperty(adapter_name, adapter_cls(conn))
+    engine.rootContext().setContextProperty(adapter_name, adapter_cls(conn, settings_service=settings))
     engine.addImportPath(os.path.abspath("apps"))
     engine.load(qml_file)
     process_events(qapp)
@@ -142,51 +144,59 @@ def test_settings_view_reset_to_defaults(settings_comp):
 
 
 def test_librarian_app_settings_navigation_and_typography(qapp, tmp_path):
-    _engine, conn, win = _launch_app(qapp, tmp_path, "lib", "apps/librarian_management_app/qml/Main.qml", "librarianAdmin", LibrarianAdminAdapter)
-    nav_btn = win.findChild(object, "navBtnSettings")
-    settings_view = win.findChild(object, "settingsView")
-    assert nav_btn is not None and settings_view is not None
+    engine, conn, win = _launch_app(qapp, tmp_path, "lib", "apps/librarian_management_app/qml/Main.qml", "librarianAdmin", LibrarianAdminAdapter)
+    try:
+        nav_btn = win.findChild(object, "navBtnSettings")
+        settings_view = win.findChild(object, "settingsView")
+        assert nav_btn is not None and settings_view is not None
 
-    nav_btn.clicked.emit()
-    process_events(qapp)
-    assert win.findChild(object, "librarianStack").property("currentIndex") == 8
+        nav_btn.clicked.emit()
+        process_events(qapp)
+        assert settings_view.isVisible() is True
 
-    orig_size = nav_btn.property("font").pixelSize()
-    settings_view.findChild(object, "fontFamilyCombo").setProperty("currentIndex", 1)  # Noto Sans
-    settings_view.findChild(object, "fontSizeSlider").setProperty("value", 18)
-    settings_view.findChild(object, "scaleSlider").setProperty("value", 125)
-    process_events(qapp)
+        orig_size = nav_btn.property("font").pixelSize()
+        settings_view.findChild(object, "fontFamilyCombo").setProperty("currentIndex", 1)  # Noto Sans
+        settings_view.findChild(object, "fontSizeSlider").setProperty("value", 18)
+        settings_view.findChild(object, "scaleSlider").setProperty("value", 125)
+        process_events(qapp)
 
-    assert nav_btn.property("font").family() == "Noto Sans"
-    assert nav_btn.property("font").pixelSize() > orig_size
+        assert nav_btn.property("font").family() == "Noto Sans"
+        assert nav_btn.property("font").pixelSize() > orig_size
 
-    settings_view.findChild(object, "btnResetSettings").clicked.emit()
-    process_events(qapp)
-    assert nav_btn.property("font").pixelSize() == orig_size
-    conn.close()
+        settings_view.findChild(object, "btnResetSettings").clicked.emit()
+        process_events(qapp)
+        assert nav_btn.property("font").pixelSize() == orig_size
+    finally:
+        engine.deleteLater()
+        process_events(qapp)
+        conn.close()
 
 
 def test_student_app_settings_navigation_and_typography(qapp, tmp_path):
-    _engine, conn, win = _launch_app(qapp, tmp_path, "stu", "apps/student_management_app/qml/Main.qml", "studentAdmin", StudentAdminAdapter)
-    settings_view = win.findChild(object, "settingsView")
-    search_btn = win.findChild(object, "searchButton")
-    assert settings_view is not None and search_btn is not None
+    engine, conn, win = _launch_app(qapp, tmp_path, "stu", "apps/student_management_app/qml/Main.qml", "studentAdmin", StudentAdminAdapter)
+    try:
+        settings_view = win.findChild(object, "settingsView")
+        search_btn = win.findChild(object, "searchButton")
+        assert settings_view is not None and search_btn is not None
 
-    stack = win.findChild(object, "mainStack")
-    stack.setProperty("currentIndex", 6)
-    process_events(qapp)
-    assert stack.property("currentIndex") == 6
+        stack = win.findChild(object, "mainStack")
+        stack.setProperty("currentIndex", 6)
+        process_events(qapp)
+        assert settings_view.isVisible() is True
 
-    orig_size = search_btn.property("font").pixelSize()
-    settings_view.findChild(object, "fontFamilyCombo").setProperty("currentIndex", 1)  # Noto Sans
-    settings_view.findChild(object, "fontSizeSlider").setProperty("value", 18)
-    settings_view.findChild(object, "scaleSlider").setProperty("value", 125)
-    process_events(qapp)
+        orig_size = search_btn.property("font").pixelSize()
+        settings_view.findChild(object, "fontFamilyCombo").setProperty("currentIndex", 1)  # Noto Sans
+        settings_view.findChild(object, "fontSizeSlider").setProperty("value", 18)
+        settings_view.findChild(object, "scaleSlider").setProperty("value", 125)
+        process_events(qapp)
 
-    assert search_btn.property("font").family() == "Noto Sans"
-    assert search_btn.property("font").pixelSize() > orig_size
+        assert search_btn.property("font").family() == "Noto Sans"
+        assert search_btn.property("font").pixelSize() > orig_size
 
-    settings_view.findChild(object, "btnResetSettings").clicked.emit()
-    process_events(qapp)
-    assert search_btn.property("font").pixelSize() == orig_size
-    conn.close()
+        settings_view.findChild(object, "btnResetSettings").clicked.emit()
+        process_events(qapp)
+        assert search_btn.property("font").pixelSize() == orig_size
+    finally:
+        engine.deleteLater()
+        process_events(qapp)
+        conn.close()

@@ -86,10 +86,12 @@ def test_invalid_isbn_skipped(conn, monkeypatch):
 
 def test_thai_digit_isbn_skipped_no_crash(conn, monkeypatch):
     book_repo.add_book(conn, title="ท", isbn="๙๗๘๖๑๖๙๔๔๔๕๔๑", author="A")
-    _patch_providers(monkeypatch, chulabook=lambda i, t: META(i), primo=_none, seed=_none, openlibrary=_none)
+    calls = []
+    _patch_providers(monkeypatch, chulabook=lambda i, t: calls.append(i) or META(i), primo=_none, seed=_none, openlibrary=_none)
     res = detect_chulabook_books(conn)
     assert res.ok is True
     assert res.data == []
+    assert calls == []
 
 
 def test_dashed_db_isbn_normalized_and_flagged(conn, monkeypatch):

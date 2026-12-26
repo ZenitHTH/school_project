@@ -26,14 +26,23 @@ def test_student_qml_loads(qapp, tmp_path):
 
     adapter = StudentAdminAdapter(conn)
     engine = QQmlApplicationEngine()
-    engine.addImportPath(os.path.abspath("apps/common_qml"))
-    engine.addImportPath(os.path.abspath("apps"))
-    engine.rootContext().setContextProperty("studentAdmin", adapter)
+    warnings = []
+    engine.warnings.connect(lambda ws: warnings.extend([w.toString() for w in ws]))
+    try:
+        engine.addImportPath(os.path.abspath("apps/common_qml"))
+        engine.addImportPath(os.path.abspath("apps"))
+        engine.rootContext().setContextProperty("studentAdmin", adapter)
+        engine.rootContext().setContextProperty("searchStudents", adapter.searchStudents)
 
-    qml_file = os.path.abspath("apps/student_management_app/qml/Main.qml")
-    engine.load(qml_file)
-    assert len(engine.rootObjects()) > 0, "Student Management Main.qml failed to load!"
-    conn.close()
+        qml_file = os.path.abspath("apps/student_management_app/qml/Main.qml")
+        engine.load(qml_file)
+        assert len(engine.rootObjects()) > 0, "Student Management Main.qml failed to load!"
+        ref_errors = [w for w in warnings if "ReferenceError" in w or "TypeError" in w]
+        assert not ref_errors, f"Unexpected QML errors: {ref_errors}"
+    finally:
+        engine.deleteLater()
+        qapp.processEvents()
+        conn.close()
 
 
 def test_librarian_qml_loads(qapp, tmp_path):
@@ -45,16 +54,20 @@ def test_librarian_qml_loads(qapp, tmp_path):
     engine = QQmlApplicationEngine()
     warnings = []
     engine.warnings.connect(lambda ws: warnings.extend([w.toString() for w in ws]))
-    engine.addImportPath(os.path.abspath("apps/common_qml"))
-    engine.addImportPath(os.path.abspath("apps"))
-    engine.rootContext().setContextProperty("librarianAdmin", adapter)
+    try:
+        engine.addImportPath(os.path.abspath("apps/common_qml"))
+        engine.addImportPath(os.path.abspath("apps"))
+        engine.rootContext().setContextProperty("librarianAdmin", adapter)
 
-    qml_file = os.path.abspath("apps/librarian_management_app/qml/Main.qml")
-    engine.load(qml_file)
-    assert len(engine.rootObjects()) > 0, "Librarian Management Main.qml failed to load!"
-    ref_errors = [w for w in warnings if "ReferenceError" in w or "TypeError" in w]
-    assert not ref_errors, f"Unexpected QML errors: {ref_errors}"
-    conn.close()
+        qml_file = os.path.abspath("apps/librarian_management_app/qml/Main.qml")
+        engine.load(qml_file)
+        assert len(engine.rootObjects()) > 0, "Librarian Management Main.qml failed to load!"
+        ref_errors = [w for w in warnings if "ReferenceError" in w or "TypeError" in w]
+        assert not ref_errors, f"Unexpected QML errors: {ref_errors}"
+    finally:
+        engine.deleteLater()
+        qapp.processEvents()
+        conn.close()
 
 
 def test_booth_qml_loads(qapp, tmp_path):
@@ -64,14 +77,46 @@ def test_booth_qml_loads(qapp, tmp_path):
 
     adapter = BoothAdapter(conn)
     engine = QQmlApplicationEngine()
-    engine.addImportPath(os.path.abspath("apps/common_qml"))
-    engine.addImportPath(os.path.abspath("apps"))
-    engine.rootContext().setContextProperty("boothAdapter", adapter)
+    warnings = []
+    engine.warnings.connect(lambda ws: warnings.extend([w.toString() for w in ws]))
+    try:
+        engine.addImportPath(os.path.abspath("apps/common_qml"))
+        engine.addImportPath(os.path.abspath("apps"))
+        engine.rootContext().setContextProperty("boothAdapter", adapter)
 
-    qml_file = os.path.abspath("apps/booth_app/qml/Main.qml")
-    engine.load(qml_file)
-    assert len(engine.rootObjects()) > 0, "Booth App Main.qml failed to load!"
-    conn.close()
+        qml_file = os.path.abspath("apps/booth_app/qml/Main.qml")
+        engine.load(qml_file)
+        assert len(engine.rootObjects()) > 0, "Booth App Main.qml failed to load!"
+        ref_errors = [w for w in warnings if "ReferenceError" in w or "TypeError" in w]
+        assert not ref_errors, f"Unexpected QML errors: {ref_errors}"
+    finally:
+        engine.deleteLater()
+        qapp.processEvents()
+        conn.close()
+
+
+def test_booth_qml_loads_lan_mode(qapp):
+    from core.network.lan_client import BoothLanClient
+
+    adapter = BoothAdapter(
+        client=BoothLanClient(host="", port=8765, token="tok"),
+        auto_discover=False,
+    )
+    engine = QQmlApplicationEngine()
+    warnings = []
+    engine.warnings.connect(lambda ws: warnings.extend([w.toString() for w in ws]))
+    try:
+        engine.addImportPath(os.path.abspath("apps/common_qml"))
+        engine.addImportPath(os.path.abspath("apps"))
+        engine.rootContext().setContextProperty("boothAdapter", adapter)
+        engine.load(os.path.abspath("apps/booth_app/qml/Main.qml"))
+        assert len(engine.rootObjects()) > 0, "Booth App LAN Main.qml failed to load!"
+        ref_errors = [w for w in warnings if "ReferenceError" in w or "TypeError" in w]
+        assert not ref_errors, f"Unexpected QML errors: {ref_errors}"
+    finally:
+        adapter.close()
+        engine.deleteLater()
+        qapp.processEvents()
 
 
 def test_common_qml_components_load(qapp):
@@ -102,14 +147,20 @@ def test_common_qml_components_load(qapp):
         "StyledDialog.qml",
         "SettingsLanServerCard.qml",
         "SettingsLanClientCard.qml",
+        "DatabaseTransferCard.qml",
+        "SystemLogPanel.qml",
     ]
 
-    for comp_name in components:
-        comp_path = os.path.join(common_dir, comp_name)
-        comp = QQmlComponent(engine, comp_path)
-        assert not comp.isError(), f"{comp_name} errors: {[e.toString() for e in comp.errors()]}"
-        obj = comp.create()
-        assert obj is not None, f"Failed to instantiate {comp_name}"
+    try:
+        for comp_name in components:
+            comp_path = os.path.join(common_dir, comp_name)
+            comp = QQmlComponent(engine, comp_path)
+            assert not comp.isError(), f"{comp_name} errors: {[e.toString() for e in comp.errors()]}"
+            obj = comp.create()
+            assert obj is not None, f"Failed to instantiate {comp_name}"
+    finally:
+        engine.deleteLater()
+        qapp.processEvents()
 
 
 def test_common_qml_module_import(qapp):
@@ -146,6 +197,8 @@ def test_common_qml_module_import(qapp):
         StyledButton { id: button }
         SettingsLanServerCard { id: lanCard }
         SettingsLanClientCard { id: lanClientCard }
+        DatabaseTransferCard { id: dbTransferCard }
+        SystemLogPanel { id: sysLogPanel }
         StyledDialog { id: styledDialog; objectName: "styledDialog"; standardButtons: Dialog.Ok | Dialog.Cancel }
         StyledDialog { id: styledDialogNoButtons; objectName: "styledDialogNoButtons"; standardButtons: Dialog.NoButton }
     }

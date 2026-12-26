@@ -85,6 +85,11 @@ def lib_ui(qapp, tmp_path):
     }
 
     qapp.processEvents()
+    cat_screen = find(window, "categoryScreen")
+    if cat_screen is not None:
+        exported_pdf = cat_screen.property("lastPdfExported")
+        if exported_pdf and os.path.exists(exported_pdf):
+            os.remove(exported_pdf)
     conn.close()
     engine.deleteLater()
     qapp.processEvents()
@@ -122,11 +127,26 @@ def test_librarian_initial_catalog_loaded(lib_ui):
 
 
 def test_librarian_screen_navigation(lib_ui):
-    stack = find(lib_ui["window"], "librarianStack")
-    for idx in range(6):
-        stack.setProperty("currentIndex", idx)
-        process(lib_ui["app"])
-        assert stack.property("currentIndex") == idx
+    window = lib_ui["window"]
+    app = lib_ui["app"]
+    routes = [
+        ("navBtnCatalog", "bookCatalogView"),
+        ("navBtnGenerator", "barcodeGenScreen"),
+        ("navBtnCategories", "categoryScreen"),
+        ("navBtnCirculation", "circulationAndStatusView"),
+        ("navBtnSettings", "settingsView"),
+        ("navBtnLanSettings", "lanServerCard"),
+        ("navBtnDbTransfer", "bookTransferCard"),
+        ("navBtnStudentSync", "snapshotPathInput"),
+        ("navBtnLogs", "logList"),
+    ]
+    for btn_name, expected_child in routes:
+        btn = find(window, btn_name)
+        assert btn is not None, f"Missing nav button {btn_name}"
+        btn.clicked.emit()
+        process(app)
+        target = find(window, expected_child)
+        assert target is not None and target.isVisible() is True, f"{expected_child} not visible after {btn_name}"
 
 
 # ---------------------------------------------------------------------------
@@ -153,10 +173,10 @@ def test_catalog_barcode_and_category_filter(lib_ui):
     window, app = lib_ui["window"], lib_ui["app"]
     adapter = lib_ui["adapter"]
 
-    cat_a = json.loads(adapter.addCategory("หมวดฟิสกส"))["data"]["category_id"]
-    adapter.addBook("ฟิสกส 101", "", "ผุ้แต่ง", "", str(cat_a), "", "FIS-01")
-    cat_b = json.loads(adapter.addCategory("หมวดคณิศาสตร"))["data"]["category_id"]
-    adapter.addBook("คณิศาสตร 101", "", "ผุ้แต่ง 2", "", str(cat_b), "", "MATH-01")
+    cat_a = json.loads(adapter.addCategory("หมวดฟิสิกส์"))["data"]["category_id"]
+    adapter.addBook("ฟิสิกส์ 101", "", "ผู้แต่ง", "", str(cat_a), "", "FIS-01")
+    cat_b = json.loads(adapter.addCategory("หมวดคณิตศาสตร์"))["data"]["category_id"]
+    adapter.addBook("คณิตศาสตร์ 101", "", "ผู้แต่ง 2", "", str(cat_b), "", "MATH-01")
 
     # Refresh the category combo now that categories exist
     view = find(window, "bookCatalogView")
@@ -171,14 +191,14 @@ def test_catalog_barcode_and_category_filter(lib_ui):
     find(window, "catalogSearchInput").setProperty("text", "SCI-01")
     invoke(window, "searchBooks")
     process(app)
-    assert model.property("count") >= 1
+    assert model.property("count") == 1
 
     # --- category filter narrows to the single book in cat_a ---
     cat_model = find(window, "catalogCategoryModel")
     for i in range(cat_model.property("count")):
         combo.setProperty("currentIndex", i)
         process(app)
-        if combo.property("displayText") == "หมวดฟิสกส":
+        if combo.property("displayText") == "หมวดฟิสิกส์":
             break
     find(window, "catalogSearchInput").setProperty("text", "")
     invoke(window, "searchBooks")
@@ -539,11 +559,27 @@ def test_sync_view_remake_filters_invalidation_and_xlsx_backup(lib_ui):
 
 def test_load_fines_and_logs(lib_ui):
     window = lib_ui["window"]
+    conn = lib_ui["conn"]
+
+    # Seed a returned loan and unpaid fine so loadFines is actually verified
+    copy_id = conn.execute("SELECT copy_id FROM book_copies WHERE barcode = 'SCI-01'").fetchone()[0]
+    conn.execute(
+        "INSERT INTO loans (copy_id, student_id, borrowed_at, due_at, returned_at, status) "
+        "VALUES (?, 2001, '2026-01-01T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-20T00:00:00Z', 'returned')",
+        (copy_id,),
+    )
+    loan_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+    conn.execute(
+        "INSERT INTO fines (loan_id, amount, reason, paid) VALUES (?, 25.0, 'overdue', 0)",
+        (loan_id,),
+    )
+    conn.commit()
 
     invoke(window, "loadFines")
     process(lib_ui["app"])
     fines_model = find(window, "fineModel")
     assert fines_model is not None
+    assert fines_model.property("count") == 1
 
     invoke(window, "loadLogs")
     process(lib_ui["app"])
@@ -633,6 +669,11 @@ def test_librarian_first_launch_dialog_opens_on_blank_db(qapp, tmp_path):
     assert cur.fetchone()[0] == "1"
 
     qapp.processEvents()
+    cat_screen = find(window, "categoryScreen")
+    if cat_screen is not None:
+        exported_pdf = cat_screen.property("lastPdfExported")
+        if exported_pdf and os.path.exists(exported_pdf):
+            os.remove(exported_pdf)
     conn.close()
     engine.deleteLater()
     qapp.processEvents()
@@ -778,11 +819,12 @@ def test_category_rename_and_delete_with_reassign(lib_ui):
     assert simple_dlg.property("visible") is False
 
     # 4. Test Delete Category with Books Assigned (Reassign Dialog)
-    # Assign a book to the remaining test category
+    # Assign the seeded book to the remaining test category
     second_cat = cat_model.get(0)
     cat_id_2 = second_cat.property("category_id").toInt()
     conn = lib_ui["conn"]
-    conn.execute("UPDATE books SET category_id = ? WHERE book_id = 1", (cat_id_2,))
+    seeded_book_id = conn.execute("SELECT book_id FROM books LIMIT 1").fetchone()[0]
+    conn.execute("UPDATE books SET category_id = ? WHERE book_id = ?", (cat_id_2, seeded_book_id))
     conn.commit()
 
     invoke(window, "requestDeleteCategory", Q_ARG("QVariant", cat_id_2), Q_ARG("QVariant", "หมวดทดสอบ 2"))
@@ -872,15 +914,16 @@ def test_existing_book_selector_auto_selects_and_adds_copies_to_five(lib_ui):
     assert combo.property("displayText") != ""
     assert combo.property("height") >= 32
 
-    # 3. Select the newly added book and add 4 copies -> total 5 barcodes in PDF
+    # 3. Select the newly added book and add 4 copies -> total 5 barcodes saved
     model = find(window, "genExistingBooksModel")
-    target_idx = 0
+    target_idx = None
     for i in range(model.property("count")):
         item = model.get(i)
         t = item.property("title").toString() if hasattr(item.property("title"), "toString") else str(item.property("title"))
         if t == "หัวใจคณิตศาสตร์ ม.ต้น":
             target_idx = i
             break
+    assert target_idx is not None, "Newly added book not found in genExistingBooksModel"
     combo.setProperty("currentIndex", target_idx)
     find(window, "genCopyCountInput").setProperty("text", "4")
     find(window, "btnExecuteGenerate").clicked.emit()
@@ -1000,6 +1043,8 @@ def test_book_entry_page_shows_live_incoming_preview_and_current_inventory_grid(
 
 
 def test_dedicated_barcode_print_page_selection_metrics_and_navigation(lib_ui):
+    import re
+
     window = lib_ui["window"]
     stack = find(window, "librarianStack")
 
@@ -1026,13 +1071,13 @@ def test_dedicated_barcode_print_page_selection_metrics_and_navigation(lib_ui):
     # Deselect all -> 0 stickers selected
     invoke(window, "deselectAllPrintableBooks")
     process(lib_ui["app"])
-    assert "0" in stickers_text.property("text")
+    assert re.search(r"(?<!\d)0(?!\d)", stickers_text.property("text"))
 
     # Select first book -> sticker count updates to match first book's copy_count
     invoke(window, "setPrintableBookSelected", Q_ARG("QVariant", 0), Q_ARG("QVariant", True))
     process(lib_ui["app"])
     row0_copies = find(window, "genBarcodesModel").get(0).property("copy_count").toInt()
-    assert str(row0_copies) in stickers_text.property("text")
+    assert re.search(rf"(?<!\d){row0_copies}(?!\d)", stickers_text.property("text"))
 
     # Filter by category ("วิทยาศาสตร์") -> preserves currentIndex and filters rows
     cat_combo = find(window, "barcodeCategoryFilterCombo")
@@ -1188,7 +1233,6 @@ def test_isbn_thai_keyboard_warning(lib_ui, monkeypatch):
     isbn_input.setProperty("text", "ตึคภุภ")
     assert status_msg.property("text") == "✗ ลืมเปลี่ยนภาษา"
 
-    called_remote = False
     monkeypatch.setattr(
         "core.library.services.isbn_service.fetch_remote_providers",
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("should not be called")),
@@ -1232,8 +1276,7 @@ def test_checkbox_labels_survive_startup_typography(lib_ui):
     from PySide6.QtCore import QObject
     win = lib_ui["window"]
     app = lib_ui["app"]
-    stacks = [o for o in win.findChildren(QObject) if o.metaObject().className() == "QQuickStackLayout"]
-    stacks[0].setProperty("currentIndex", 6)
+    find(win, "navBtnGenerator").clicked.emit()
     app.processEvents()
     for name in ["chkAutoFetchIsbn", "chkNoIsbnGen"]:
         chk = win.findChild(QObject, name)

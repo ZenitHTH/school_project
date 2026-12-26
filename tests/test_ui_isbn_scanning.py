@@ -15,6 +15,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
+from core.library.services import isbn_service
 from data.db import get_connection
 from data.migrate import apply_migrations
 from data.repositories import book_repo
@@ -44,6 +45,9 @@ def lib_ui(qapp, tmp_path):
     window = engine.rootObjects()[0]
 
     yield {"app": qapp, "engine": engine, "window": window, "adapter": adapter, "conn": conn}
+    qapp.processEvents()
+    engine.deleteLater()
+    qapp.processEvents()
     conn.close()
 
 
@@ -101,7 +105,11 @@ def test_ui_barcode_generator_new_book_clears_form(lib_ui):
     assert "✓ บันทึกหนังสือ 'ชีววิทยา ม.ปลาย'" in find_child(window, "genStatusMessage").property("text")
 
 
-def test_ui_barcode_generator_duplicate_preserves_warning_over_autofill(lib_ui):
+def test_ui_barcode_generator_duplicate_preserves_warning_over_autofill(lib_ui, monkeypatch):
+    def _fail_remote(*_a, **_k):
+        raise AssertionError("remote ISBN fetch must not run for duplicate ISBN")
+
+    monkeypatch.setattr(isbn_service, "fetch_remote_providers", _fail_remote)
     window = lib_ui["window"]
     find_child(window, "navBtnGenerator").clicked.emit()
     process_events(lib_ui["app"])
@@ -120,6 +128,7 @@ def test_ui_barcode_generator_duplicate_preserves_warning_over_autofill(lib_ui):
 
 def test_ui_barcode_generator_different_isbn_same_title_not_hijacked(lib_ui):
     window = lib_ui["window"]
+    conn = lib_ui["conn"]
     find_child(window, "navBtnGenerator").clicked.emit()
     process_events(lib_ui["app"])
 
@@ -133,6 +142,11 @@ def test_ui_barcode_generator_different_isbn_same_title_not_hijacked(lib_ui):
     # Must be added as a NEW book, NOT hijacked as copies of the existing one
     status = find_child(window, "genStatusMessage").property("text")
     assert "✓ บันทึกหนังสือ 'ฟิสิกส์พื้นฐาน' และสร้างบาร์โค้ดสำเร็จ" in status
+    active_count = conn.execute(
+        "SELECT COUNT(*) FROM books WHERE active = 1 AND title = ?",
+        ("ฟิสิกส์พื้นฐาน",),
+    ).fetchone()[0]
+    assert active_count == 2
 
 
 # ---------------------------------------------------------------------------
@@ -154,7 +168,11 @@ def test_ui_dialog_duplicate_warning_and_reset(lib_ui):
     assert status_text.property("text") == ""
 
 
-def test_ui_dialog_duplicate_preserves_warning_over_autofill(lib_ui):
+def test_ui_dialog_duplicate_preserves_warning_over_autofill(lib_ui, monkeypatch):
+    def _fail_remote(*_a, **_k):
+        raise AssertionError("remote ISBN fetch must not run for duplicate ISBN")
+
+    monkeypatch.setattr(isbn_service, "fetch_remote_providers", _fail_remote)
     window = lib_ui["window"]
     isbn_input = find_child(window, "newBookIsbn")
     status_text = find_child(window, "addBookStatusText")
@@ -194,4 +212,17 @@ def test_ui_inventory_search_by_dashless_isbn(lib_ui):
 
     model = find_child(window, "inventoryBooksModel")
     assert model.property("count") == 1
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: QML calls sync fetchIsbnMetadata instead of fetchIsbnMetadataAsync")
+def test_ui_isbn_views_use_async_lookup():
+    from pathlib import Path
+
+    for rel in (
+        "apps/librarian_management_app/qml/views/BarcodeGeneratorView.qml",
+        "apps/librarian_management_app/qml/dialogs/BookActionDialogs.qml",
+    ):
+        src = Path(rel).read_text(encoding="utf-8")
+        assert "fetchIsbnMetadataAsync(" in src, f"{rel} does not call fetchIsbnMetadataAsync"
+        assert "fetchIsbnMetadata(" not in src, f"{rel} still calls blocking fetchIsbnMetadata"
 

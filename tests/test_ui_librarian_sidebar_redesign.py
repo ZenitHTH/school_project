@@ -166,8 +166,9 @@ def test_wrapped_circulation_view_and_student_snapshot_export(qapp, tmp_path):
         win.findChild(QObject, "navBtnStudentSync").clicked.emit()
         _flush(qapp)
         out_snap = tmp_path / "student_export.sqlite"
-        sync_view = win.findChild(QObject, "navBtnStudentSync")
-        assert sync_view is not None
+        sync_input = win.findChild(QObject, "snapshotPathInput")
+        browse_btn = win.findChild(QObject, "btnBrowseSyncFile")
+        assert sync_input is not None and browse_btn is not None
 
         res = json.loads(adapter.exportStudentSnapshot(str(out_snap)))
         assert res["ok"] is True

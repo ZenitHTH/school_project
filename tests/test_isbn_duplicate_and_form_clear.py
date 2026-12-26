@@ -3,6 +3,7 @@ tests/test_isbn_duplicate_and_form_clear.py
 Covers:
   - CatalogService.get_active_book_by_isbn (exact, normalized, case-insensitive, retired, missing)
   - LibrarianAdminAdapter.checkBookByIsbn (JSON responses, exists flag, sanitization, case-insensitivity)
+Note: QML form-clear behavior is covered in test_ui_isbn_scanning.py and test_ui_librarian.py.
 """
 import json
 import pytest
@@ -68,9 +69,12 @@ def test_catalog_service_lookup_isbn10_case_insensitive(catalog_env):
 
 def test_catalog_service_lookup_missing_and_empty_isbn(catalog_env):
     svc, _ = catalog_env
-    assert svc.get_active_book_by_isbn("9789999999999").data is None
-    assert svc.get_active_book_by_isbn("").data is None
-    assert svc.get_active_book_by_isbn("   ").data is None
+    r_missing = svc.get_active_book_by_isbn("9789999999999")
+    r_empty = svc.get_active_book_by_isbn("")
+    r_blank = svc.get_active_book_by_isbn("   ")
+    assert r_missing.ok is True and r_missing.data is None
+    assert r_empty.ok is True and r_empty.data is None
+    assert r_blank.ok is True and r_blank.data is None
 
 
 def test_catalog_service_lookup_ignores_retired_book(catalog_env):
@@ -93,7 +97,8 @@ def test_librarian_adapter_check_book_by_isbn_exists_and_missing(adapter_env):
     res = json.loads(adapter.checkBookByIsbn("978-616-12-3456-7"))
     assert res["ok"] is True and res["exists"] is False and res["book"] is None
 
-    adapter.addBook("เคมีเบื้องต้น", "978-616-12-3456-7", "อ.เคมี")
+    added = json.loads(adapter.addBook("เคมีเบื้องต้น", "978-616-12-3456-7", "อ.เคมี"))
+    assert added["ok"] is True
     res2 = json.loads(adapter.checkBookByIsbn("978-616-12-3456-7"))
     assert res2["ok"] is True and res2["exists"] is True
     assert res2["book"]["title"] == "เคมีเบื้องต้น"
@@ -102,7 +107,8 @@ def test_librarian_adapter_check_book_by_isbn_exists_and_missing(adapter_env):
 
 def test_librarian_adapter_check_book_by_isbn10_case_insensitive(adapter_env):
     adapter, _ = adapter_env
-    adapter.addBook("ประวัติศาสตร์", "0-19-852663-x")
+    added = json.loads(adapter.addBook("ประวัติศาสตร์", "0-19-852663-x"))
+    assert added["ok"] is True
     res = json.loads(adapter.checkBookByIsbn("019852663X"))
     assert res["ok"] is True and res["exists"] is True
     assert res["book"]["title"] == "ประวัติศาสตร์"

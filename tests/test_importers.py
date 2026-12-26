@@ -2,7 +2,6 @@
 tests/test_importers.py
 Covers: xlsx_validator, build_db import_roster (FK safety, success path, live-data check)
 """
-import os
 import sqlite3
 import pytest
 
@@ -28,10 +27,13 @@ def migrated_db(tmp_path):
 def _make_minimal_xlsx(path: str, sheet_names: list) -> None:
     import openpyxl
     wb = openpyxl.Workbook()
-    wb.active.title = sheet_names[0] if sheet_names else "Sheet1"
-    for name in sheet_names[1:]:
-        wb.create_sheet(name)
-    wb.save(path)
+    try:
+        wb.active.title = sheet_names[0] if sheet_names else "Sheet1"
+        for name in sheet_names[1:]:
+            wb.create_sheet(name)
+        wb.save(path)
+    finally:
+        wb.close()
 
 
 # --- xlsx_validator ---
@@ -112,21 +114,13 @@ def test_import_roster_fk_restored_after_failure(migrated_db, tmp_path, monkeypa
     FK enforcement must be restored to ON even on exception.
     """
     import openpyxl
-    import unittest.mock as mock
 
     # Build a valid xlsx so load_workbook succeeds
     valid_xlsx = str(tmp_path / "valid.xlsx")
-    wb = openpyxl.Workbook()
-    for name in ["ม.1", "ม.2", "ม.3", "ม.4", "ม.5", "ม.6"]:
-        if wb.active.title == "Sheet":
-            wb.active.title = name
-        else:
-            wb.create_sheet(name)
-    wb.save(valid_xlsx)
+    _make_minimal_xlsx(valid_xlsx, ["ม.1", "ม.2", "ม.3", "ม.4", "ม.5", "ม.6"])
 
     # Patch parse_grade_sheet to raise AFTER FK=OFF so the finally block is exercised
     from core.importers import build_db
-    original = build_db.parse_grade_sheet
     call_count = [0]
     def boom(ws, cur):
         call_count[0] += 1
@@ -164,6 +158,7 @@ def test_import_roster_success_with_valid_xlsx(tmp_path, migrated_db):
     ws["B5"] = 10002
     ws["C5"] = "เด็กหญิงสมหญิง ใจดี"
     wb.save(path)
+    wb.close()
 
     res = import_roster(path, conn=migrated_db)
     assert res.ok is True
@@ -187,6 +182,8 @@ def test_import_roster_uses_read_only_streaming_and_closes_workbook(tmp_path, mi
     ws.append(["ที่", "รหัส", "ชื่อ-สกุล", "เลขประชาชน"])
     ws.append([1, 10001, "เด็กชายสมชาย ใจดี", "1100100100101"])
     ws.append([None, None, None, None])
+    for g in ("ม.2", "ม.3", "ม.4", "ม.5", "ม.6"):
+        wb.create_sheet(g)
     wb.save(path)
     wb.close()
 
@@ -387,3 +384,25 @@ def test_extract_workbook_snapshot_anomaly_warnings():
     assert any("36538" in w for w in warnings)
     assert any("ย้ายห้อง" in w and "2" in w for w in warnings)
     assert any("เลขประจำตัวประชาชน" in w for w in warnings)
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: build_db.import_roster wipes students with FK=OFF, orphaning active loans")
+def test_import_roster_does_not_orphan_active_loans(tmp_path, migrated_db):
+    from data.repositories import book_repo, loan_repo
+
+    migrated_db.execute("INSERT INTO students (student_id, full_name, status) VALUES (9001, 'นายมีหนังสือ ยืม', 'active')")
+    migrated_db.commit()
+    book_id = book_repo.add_book(migrated_db, title="Orphan Guard Book")
+    copy_ids = book_repo.add_copies(migrated_db, book_id, barcodes=["ORPH-01"])
+    loan_repo.create_loan(
+        migrated_db, copy_id=copy_ids[0], student_id=9001,
+        borrowed_at="2026-09-01T08:00:00", due_at="2026-09-15T08:00:00",
+    )
+
+    path = str(tmp_path / "new_roster.xlsx")
+    _make_minimal_xlsx(path, ["ม.1", "ม.2", "ม.3", "ม.4", "ม.5", "ม.6"])
+    res = import_roster(path, conn=migrated_db)
+    orphaned = migrated_db.execute(
+        "SELECT COUNT(*) FROM loans l LEFT JOIN students s ON s.student_id = l.student_id WHERE s.student_id IS NULL"
+    ).fetchone()[0]
+    assert (not res.ok) or (orphaned == 0)

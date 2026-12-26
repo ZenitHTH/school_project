@@ -45,7 +45,6 @@ def test_loan_checkout_validations(library_env):
     conn = library_env["conn"]
     loan_svc = library_env["loan"]
     cat_svc = library_env["catalog"]
-    student_svc = library_env["student"]
 
     # Setup students
     conn.execute(
@@ -68,7 +67,7 @@ def test_loan_checkout_validations(library_env):
     # 2. Successful checkout for active student
     res_ok = loan_svc.checkout(student_id=10, barcode="MATH-01")
     assert res_ok.ok is True
-    loan_id = res_ok.data["loan_id"]
+    assert res_ok.data["loan_id"] > 0
 
     # 3. Block checkout when copy is unavailable
     res_no_copy = loan_svc.checkout(student_id=10, barcode="MATH-01")
@@ -132,9 +131,9 @@ def test_overdue_fines_and_reservation_promotion(library_env):
     assert res_renew.ok is False
     assert "another student has an active reservation" in res_renew.error
 
-    # Return book 5 days late
-    borrow_dt = datetime.datetime.now(datetime.timezone.utc)
-    return_late_dt = (borrow_dt + datetime.timedelta(days=19)).isoformat()  # 14 days normal + 5 late
+    # Return book 5 days late relative to actual stored due_at (no midnight rollover flake)
+    due_dt = datetime.datetime.fromisoformat(loan_svc.get_active_loans().data[0]["due_at"])
+    return_late_dt = (due_dt + datetime.timedelta(days=5)).isoformat()
     res_ret = loan_svc.return_book(loan_id, returned_at=return_late_dt)
     assert res_ret.ok is True
     assert res_ret.data["reservation_promoted"] is True
@@ -192,5 +191,53 @@ def test_renew_enforces_max_renewals(library_env):
     second = loan_svc.renew(loan_id, actor="Librarian")
     assert second.ok is False
     assert "renewal limit" in second.error.lower()
+
+    # Returning loan blocks further renewal
+    assert loan_svc.return_book(loan_id, actor="Librarian").ok is True
+    after_return = loan_svc.renew(loan_id, actor="Librarian")
+    assert after_return.ok is False
+    assert "returned" in after_return.error.lower()
+
+
+def test_unpaid_fines_threshold_cap_lost_fee_and_payment(library_env):
+    loan_svc = library_env["loan"]
+    cat_svc = library_env["catalog"]
+    fine_svc = library_env["fine"]
+    conn = library_env["conn"]
+
+    conn.execute("INSERT INTO students (student_id, full_name, status) VALUES (70, 'ผู้ยืม ค่าปรับ', 'active')")
+    conn.commit()
+    cat_svc.add_book(title="Book Fine 1", barcodes=["FN-01"])
+    cat_svc.add_book(title="Book Fine 2", barcodes=["FN-02"])
+
+    loan_id = loan_svc.checkout(student_id=70, barcode="FN-01").data["loan_id"]
+
+    # Overdue fine is capped at max_overdue_fine (200.0 THB for 60 days * 5.0 = 300.0)
+    capped = fine_svc.assess_overdue(loan_id, days_overdue=60, actor="Librarian")
+    assert capped.ok is True
+    assert capped.data["amount"] == 200.0
+    assert fine_svc.get_unpaid_total(70) == 200.0
+
+    # Checkout blocked when unpaid fines > threshold (50.0 THB)
+    blocked = loan_svc.checkout(student_id=70, barcode="FN-02")
+    assert blocked.ok is False
+    assert "unpaid fines" in blocked.error.lower()
+
+    # Paying the fine unblocks checkout
+    pay_res = fine_svc.record_payment(capped.data["fine_id"], actor="Librarian")
+    assert pay_res.ok is True
+    assert fine_svc.get_unpaid_total(70) == 0.0
+
+    # Exactly at threshold (50.0 THB) is still allowed (strict > blocks)
+    at_limit = fine_svc.assess_overdue(loan_id, days_overdue=10, actor="Librarian")
+    assert at_limit.ok is True and at_limit.data["amount"] == 50.0
+    allowed = loan_svc.checkout(student_id=70, barcode="FN-02")
+    assert allowed.ok is True
+
+    # Lost book fee defaults to policy.lost_book_fee (150.0) and supports custom_amount
+    lost_default = fine_svc.assess_lost_book(allowed.data["loan_id"], actor="Librarian")
+    assert lost_default.ok is True and lost_default.data["amount"] == 150.0
+    lost_custom = fine_svc.assess_lost_book(allowed.data["loan_id"], custom_amount=320.0, actor="Librarian")
+    assert lost_custom.ok is True and lost_custom.data["amount"] == 320.0
 
 

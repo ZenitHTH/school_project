@@ -50,12 +50,8 @@ def _create_engine(extra_context: dict = None) -> QQmlApplicationEngine:
 
 def _get_settings_service_cls():
     """Import and return the SettingsService class."""
-    try:
-        from core.shared.settings_service import SettingsService
-        return SettingsService
-    except ImportError:
-        from core.settings.settings_service import SettingsService
-        return SettingsService
+    from core.shared.settings_service import SettingsService
+    return SettingsService
 
 
 def _verify_adapter_persistence(adapter: QObject) -> None:
@@ -152,37 +148,48 @@ def test_settings_service_disk_persistence(tmp_path):
 
 def test_student_adapter_settings_slots(tmp_path):
     """Verify student adapter exposes settings persistence slots."""
+    SettingsService = _get_settings_service_cls()
     conn = get_connection(str(tmp_path / "student.sqlite"), pin="123456")
-    apply_migrations(conn)
-    adapter = StudentAdminAdapter(conn)
-    _verify_adapter_persistence(adapter)
-    conn.close()
+    try:
+        apply_migrations(conn)
+        adapter = StudentAdminAdapter(conn, settings_service=SettingsService(str(tmp_path / "student_settings.json")))
+        _verify_adapter_persistence(adapter)
+    finally:
+        conn.close()
 
 
 def test_librarian_adapter_settings_slots(tmp_path):
     """Verify librarian adapter exposes settings persistence slots."""
+    SettingsService = _get_settings_service_cls()
     conn = get_connection(str(tmp_path / "librarian.sqlite"), pin="123456")
-    apply_migrations(conn)
-    adapter = LibrarianAdminAdapter(conn)
-    _verify_adapter_persistence(adapter)
-    conn.close()
+    try:
+        apply_migrations(conn)
+        adapter = LibrarianAdminAdapter(conn, settings_service=SettingsService(str(tmp_path / "lib_settings.json")))
+        _verify_adapter_persistence(adapter)
+    finally:
+        conn.close()
 
 
 def test_settings_view_auto_loads_persisted_settings(qapp, tmp_path):
     """Verify SettingsView loads persisted settings on creation when adapter is present."""
+    SettingsService = _get_settings_service_cls()
     conn = get_connection(str(tmp_path / "lib.sqlite"), pin="123456")
-    apply_migrations(conn)
-    adapter = LibrarianAdminAdapter(conn)
-    if hasattr(adapter, "saveSettings"):
+    engine = None
+    try:
+        apply_migrations(conn)
+        adapter = LibrarianAdminAdapter(conn, settings_service=SettingsService(str(tmp_path / "view_settings.json")))
         adapter.saveSettings("Noto Sans", 20, 1.25)
 
-    engine = _create_engine({"librarianAdmin": adapter})
-    engine.load(os.path.abspath("apps/common_qml/SettingsView.qml"))
-    assert len(engine.rootObjects()) > 0
-    root = engine.rootObjects()[0]
-    qapp.processEvents()
+        engine = _create_engine({"librarianAdmin": adapter})
+        engine.load(os.path.abspath("apps/common_qml/SettingsView.qml"))
+        assert len(engine.rootObjects()) > 0
+        root = engine.rootObjects()[0]
+        qapp.processEvents()
 
-    assert root.property("currentFontSize") == 20, "SettingsView did not load persisted font size"
-    assert abs(root.property("currentUiScale") - 1.25) < 0.01, "SettingsView did not load persisted ui scale"
-    assert root.property("currentFontFamily") == "Noto Sans", "SettingsView did not load persisted font family"
-    conn.close()
+        assert root.property("currentFontSize") == 20, "SettingsView did not load persisted font size"
+        assert abs(root.property("currentUiScale") - 1.25) < 0.01, "SettingsView did not load persisted ui scale"
+        assert root.property("currentFontFamily") == "Noto Sans", "SettingsView did not load persisted font family"
+    finally:
+        if engine is not None:
+            engine.deleteLater()
+        conn.close()

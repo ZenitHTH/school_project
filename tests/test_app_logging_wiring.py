@@ -141,20 +141,22 @@ def test_librarian_gui_wires_install_qt_logging_and_logs_empty_root(tmp_path, mo
             events.append("lan_stop")
 
     conn = get_connection(str(tmp_path / "lib.sqlite"), pin="123456", check_same_thread=False)
-    apply_migrations(conn)
-    monkeypatch.setattr(lib_main, "_create_lan_manager", lambda c: FakeLanMgr())
-    monkeypatch.setattr(lib_main, "_create_qt_app", lambda: FakeApp())
-    monkeypatch.setattr(lib_main, "_create_qml_engine", lambda a: (FakeEngine(), "/fake/lib/Main.qml"))
-    monkeypatch.setattr(lib_main, "install_qt_logging", lambda eng: events.append(f"qt_log:{type(eng).__name__}"))
+    try:
+        apply_migrations(conn)
+        monkeypatch.setattr(lib_main, "_create_lan_manager", lambda c: FakeLanMgr())
+        monkeypatch.setattr(lib_main, "_create_qt_app", lambda: FakeApp())
+        monkeypatch.setattr(lib_main, "_create_qml_engine", lambda a: (FakeEngine(), "/fake/lib/Main.qml"))
+        monkeypatch.setattr(lib_main, "install_qt_logging", lambda eng: events.append(f"qt_log:{type(eng).__name__}"))
 
-    with caplog.at_level(logging.CRITICAL, logger="smte.librarian"):
-        rc = lib_main._run_gui_mode(conn)
+        with caplog.at_level(logging.CRITICAL, logger="smte.librarian"):
+            rc = lib_main._run_gui_mode(conn)
 
-    assert rc == -1
-    assert events[:2] == ["qt_log:FakeEngine", "load:/fake/lib/Main.qml"]
-    assert "lan_stop" in events
-    assert any("/fake/lib/Main.qml" in r.message for r in caplog.records)
-    assert QtQml is not None
+        assert rc == -1
+        assert events[:2] == ["qt_log:FakeEngine", "load:/fake/lib/Main.qml"]
+        assert "lan_stop" in events
+        assert any("/fake/lib/Main.qml" in r.message for r in caplog.records)
+    finally:
+        conn.close()
 
 
 def test_student_gui_wires_install_qt_logging_and_logs_empty_root(tmp_path, monkeypatch, caplog):
@@ -191,23 +193,25 @@ def test_student_gui_wires_install_qt_logging_and_logs_empty_root(tmp_path, monk
             return 0
 
     conn = get_connection(str(tmp_path / "stu.sqlite"), pin="123456")
-    apply_migrations(conn)
-    adapter = StudentAdminAdapter(conn)
-    monkeypatch.setattr(QtGui, "QGuiApplication", FakeApp)
-    monkeypatch.setattr(QtQml, "QQmlApplicationEngine", FakeEngine)
-    monkeypatch.setattr(QtQuickControls2.QQuickStyle, "setStyle", lambda *_a: None)
-    monkeypatch.setattr("core.shared.mock_qt.apply_app_icon", lambda *_a: None)
-    monkeypatch.setattr("core.shared.mock_qt.register_startup_fonts", lambda *_a: [])
-    monkeypatch.setattr(stu_main, "_resolve_qml_paths", lambda: ("/fake/common", "/fake/stu/Main.qml"))
-    monkeypatch.setattr(stu_main, "install_qt_logging", lambda eng: events.append(f"qt_log:{type(eng).__name__}"))
+    try:
+        apply_migrations(conn)
+        adapter = StudentAdminAdapter(conn)
+        monkeypatch.setattr(QtGui, "QGuiApplication", FakeApp)
+        monkeypatch.setattr(QtQml, "QQmlApplicationEngine", FakeEngine)
+        monkeypatch.setattr(QtQuickControls2.QQuickStyle, "setStyle", lambda *_a: None)
+        monkeypatch.setattr("core.shared.mock_qt.apply_app_icon", lambda *_a: None)
+        monkeypatch.setattr("core.shared.mock_qt.register_startup_fonts", lambda *_a: [])
+        monkeypatch.setattr(stu_main, "_resolve_qml_paths", lambda: ("/fake/common", "/fake/stu/Main.qml"))
+        monkeypatch.setattr(stu_main, "install_qt_logging", lambda eng: events.append(f"qt_log:{type(eng).__name__}"))
 
-    with caplog.at_level(logging.CRITICAL, logger="smte.student"):
-        rc = stu_main._run_gui_mode(conn, adapter)
+        with caplog.at_level(logging.CRITICAL, logger="smte.student"):
+            rc = stu_main._run_gui_mode(conn, adapter)
 
-    conn.close()
-    assert rc == -1
-    assert events == ["qt_log:FakeEngine", "load:/fake/stu/Main.qml"]
-    assert any("/fake/stu/Main.qml" in r.message for r in caplog.records)
+        assert rc == -1
+        assert events == ["qt_log:FakeEngine", "load:/fake/stu/Main.qml"]
+        assert any("/fake/stu/Main.qml" in r.message for r in caplog.records)
+    finally:
+        conn.close()
 
 
 def test_booth_gui_wires_install_qt_logging_and_logs_empty_root(tmp_path, monkeypatch, caplog):
@@ -287,9 +291,10 @@ def test_all_adapters_expose_diagnostic_log_slots(tmp_path, monkeypatch):
             opened = json.loads(adapter.openLogFolder())
             assert opened == {"ok": True, "path": "/tmp/smte-logs", "error": None}
 
-        assert ("read", "SMTE-LibrarianManagement", 250, True) in calls
-        assert ("read", "SMTE-StudentManagement", 250, True) in calls
-        assert ("read", "SMTE-Booth", 250, True) in calls
+        for expected_app in ("SMTE-LibrarianManagement", "SMTE-StudentManagement", "SMTE-Booth"):
+            assert ("paths", expected_app) in calls
+            assert ("read", expected_app, 250, True) in calls
+            assert ("open", expected_app) in calls
     finally:
         adapters[2][0].close()
         lib_conn.close()
@@ -317,7 +322,7 @@ def test_diagnostic_slots_handle_errors_cleanly(tmp_path, monkeypatch, caplog):
             logs = json.loads(adapter.getSystemLogs(100, False))
             opened = json.loads(adapter.openLogFolder())
         assert info["ok"] is False and "disk unavailable" in info["error"]
-        assert logs["ok"] is False and logs["data"]["entries"] == []
+        assert logs["ok"] is False and "disk unavailable" in logs["error"]
         assert opened["ok"] is False and "disk unavailable" in opened["error"]
         assert len(caplog.records) >= 3
     finally:

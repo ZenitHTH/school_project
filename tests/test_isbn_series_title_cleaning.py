@@ -3,10 +3,8 @@ tests/test_isbn_series_title_cleaning.py
 Reproduction and regression test suite for NLT Primo series title prepending
 and parallel title cleaning (e.g. ISBN 9786160443536).
 """
-import pytest
 from core.library.services.isbn_providers import (
     parse_nlt_primo_json,
-    fetch_remote_providers,
 )
 from core.library.services.primo_title_cleaner import (
     clean_parallel_title,
@@ -119,19 +117,21 @@ def test_primo_json_parser_marc_and_display_fallback():
 def test_mocked_isbn_lookup_service_9786160443536(monkeypatch, tmp_path):
     """Verify IsbnLookupService produces cleaned series title for 9786160443536."""
     conn = get_connection(str(tmp_path / "isbn_test.sqlite"), pin="123456")
-    apply_migrations(conn)
-    svc = IsbnLookupService(conn)
+    try:
+        apply_migrations(conn)
+        svc = IsbnLookupService(conn)
 
-    mock_doc = _build_primo_doc(
-        btitle="แรงโน้มถ่วง = Gravity",
-        seriestitle="เก่งวิทย์ด้วยตัวเองจนคุณครูตกใจ",
-    )
-    monkeypatch.setattr(
-        "core.library.services.isbn_providers._fetch_json",
-        lambda url, timeout=5.0: mock_doc,
-    )
+        mock_doc = _build_primo_doc(
+            btitle="แรงโน้มถ่วง = Gravity",
+            seriestitle="เก่งวิทย์ด้วยตัวเองจนคุณครูตกใจ",
+        )
+        monkeypatch.setattr(
+            "core.library.services.isbn_providers._fetch_json",
+            lambda url, timeout=5.0, **kwargs: mock_doc,
+        )
 
-    result = svc.lookup("9786160443536")
-    assert result.ok is True
-    assert result.data["title"] == "เก่งวิทย์ด้วยตัวเองจนคุณครูตกใจ แรงโน้มถ่วง"
-    conn.close()
+        result = svc.lookup("9786160443536")
+        assert result.ok is True
+        assert result.data["title"] == "เก่งวิทย์ด้วยตัวเองจนคุณครูตกใจ แรงโน้มถ่วง"
+    finally:
+        conn.close()

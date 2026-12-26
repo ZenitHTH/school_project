@@ -37,9 +37,9 @@ def test_student_and_enrollment_repositories(repo_db):
     assert len(results) == 1
     assert results[0]["student_id"] == 2001
 
-    # Enroll
+    # Enroll (CE academic_year)
     enr_id = enrollment_repo.enroll_next_period(
-        repo_db, student_id=2001, academic_year=2567, semester=1, grade_level="ม.1", room=2
+        repo_db, student_id=2001, academic_year=2024, semester=1, grade_level="ม.1", room=2
     )
     assert enr_id > 0
 
@@ -113,20 +113,27 @@ def test_library_domain_repositories(repo_db):
     avail = book_repo.get_available_copy(repo_db, book_id)
     assert avail["barcode"] == "SCI-001"
 
-    # Create loan
+    # Create loan (UTC ISO timestamps)
     loan_id = loan_repo.create_loan(
         repo_db,
         copy_id=avail["copy_id"],
         student_id=5001,
-        borrowed_at="2026-09-01T10:00:00",
-        due_at="2026-09-15T10:00:00",
+        borrowed_at="2026-09-01T10:00:00+00:00",
+        due_at="2026-09-15T10:00:00+00:00",
     )
     assert loan_id > 0
     assert loan_repo.get_active_loans_count(repo_db, 5001) == 1
 
-    # Second copy mark damaged
+    # Second copy mark damaged — verify status & status log
     c2 = book_repo.get_copy_by_barcode(repo_db, "SCI-002")
     book_repo.mark_copy(repo_db, copy_id=c2["copy_id"], new_status="damaged", reason="Cover torn")
+    c2_after = book_repo.get_copy_by_barcode(repo_db, "SCI-002")
+    assert c2_after["status"] == "damaged"
+    status_log = repo_db.execute(
+        "SELECT old_status, new_status, reason FROM book_copy_status_log WHERE copy_id = ?",
+        (c2["copy_id"],),
+    ).fetchone()
+    assert tuple(status_log) == ("available", "damaged", "Cover torn")
 
     # Reservation for third student
     repo_db.execute(
@@ -135,29 +142,40 @@ def test_library_domain_repositories(repo_db):
     repo_db.commit()
 
     res_id = reservation_repo.create_reservation(
-        repo_db, book_id=book_id, student_id=5002, reserved_at="2026-09-02T11:00:00"
+        repo_db, book_id=book_id, student_id=5002, reserved_at="2026-09-02T11:00:00+00:00"
     )
     assert res_id > 0
     assert reservation_repo.has_waiting_reservation(repo_db, book_id) is True
 
     # Return loan
-    loan_repo.return_loan(repo_db, loan_id=loan_id, returned_at="2026-09-16T10:00:00")
+    loan_repo.return_loan(repo_db, loan_id=loan_id, returned_at="2026-09-16T10:00:00+00:00")
     assert loan_repo.get_active_loans_count(repo_db, 5001) == 0
 
     # Assess fine for 1 day overdue
     fine_id = fine_repo.create_fine(repo_db, loan_id=loan_id, amount=10.0, reason="overdue")
     assert fine_repo.get_unpaid_fines_total(repo_db, 5001) == 10.0
 
-    fine_repo.record_payment(repo_db, fine_id=fine_id, paid_at="2026-09-16T12:00:00")
+    fine_repo.record_payment(repo_db, fine_id=fine_id, paid_at="2026-09-16T12:00:00+00:00")
     assert fine_repo.get_unpaid_fines_total(repo_db, 5001) == 0.0
 
     # Promote reservation
     promoted = reservation_repo.promote_next_reservation(repo_db, book_id=book_id)
     assert promoted == res_id
 
-    # Activity log inspection
+    # Activity log inspection — verify exact actions recorded
     logs = log_repo.get_activity_logs(repo_db, limit=20)
-    assert len(logs) > 5
+    actions = {r["action"] for r in logs}
+    assert {
+        "catalog.add_book",
+        "catalog.add_copies",
+        "loan.checkout",
+        "catalog.mark_copy",
+        "reservation.create",
+        "loan.return",
+        "fine.create",
+        "fine.pay",
+        "reservation.ready",
+    }.issubset(actions)
 
 
 def test_validator_and_live_data_check(repo_db):
@@ -309,4 +327,31 @@ def test_student_repo_selects_latest_enrollment_by_term_not_insert_id(repo_db):
     found = student_repo.search_students(repo_db, query="", grade_level="ม.2", room=3)
     assert [r["student_id"] for r in found] == [6001]
     assert student_repo.search_students(repo_db, query="", grade_level="ม.1", room=1) == []
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: book_repo.update_book skips _validate_new_isbn uniqueness check")
+def test_update_book_rejects_duplicate_active_isbn(repo_db):
+    book_repo.add_book(repo_db, title="Book A", isbn="978-0-11-000001-1")
+    b2 = book_repo.add_book(repo_db, title="Book B", isbn="978-0-22-000002-2")
+    with pytest.raises(ValueError, match="ISBN"):
+        book_repo.update_book(repo_db, b2, title="Book B", isbn="9780110000011")
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: book_repo.get_copy_by_barcode ISBN fallback omits b.active = 1")
+def test_get_copy_by_barcode_isbn_fallback_excludes_retired_book(repo_db):
+    bid = book_repo.add_book(repo_db, title="Retired Book", isbn="978-0-33-000003-3")
+    cids = book_repo.add_copies(repo_db, bid, ["RET-01"])
+    repo_db.execute("INSERT INTO students (student_id, full_name, status) VALUES (7001, 'ส', 'active')")
+    repo_db.commit()
+    loan_id = loan_repo.create_loan(repo_db, cids[0], 7001, "2026-01-01T00:00:00+00:00", "2026-01-15T00:00:00+00:00")
+    loan_repo.return_loan(repo_db, loan_id, "2026-01-02T00:00:00+00:00")
+    book_repo.retire_book(repo_db, bid)
+    assert book_repo.get_copy_by_barcode(repo_db, "9780330000033") is None
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: student_repo.change_student_id logs phantom audit row for missing old_id")
+def test_change_student_id_rejects_nonexistent_old_id(repo_db):
+    with pytest.raises(ValueError):
+        student_repo.change_student_id(repo_db, old_id=999999, new_id=888888, reason="ghost")
+    assert repo_db.execute("SELECT COUNT(*) FROM student_id_changes").fetchone()[0] == 0
 

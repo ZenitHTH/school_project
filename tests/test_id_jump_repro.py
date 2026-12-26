@@ -189,11 +189,16 @@ def test_retire_book_with_reservation_retains_soft_delete(services):
     assert res.ok is True
     book_id = res.data["book_id"]
 
-    # 2. Place reservation on book
-    conn.execute(
-        "INSERT INTO reservations (book_id, student_id, reserved_at, status) VALUES (?, 101, '2026-11-03T00:00:00Z', 'waiting')",
-        (book_id,),
-    )
+    # 2. Check out the only copy so a reservation is allowed, then reserve via ReservationService
+    from core.library.services.loan_service import LoanService
+    from core.library.services.reservation_service import ReservationService
+
+    conn.execute("INSERT INTO students (student_id, full_name, status) VALUES (102, 'Borrower Student', 'active')")
+    barcode = res.data["barcodes"][0]
+    co = LoanService(conn).checkout(student_id=102, barcode=barcode)
+    assert co.ok is True
+    resv = ReservationService(conn).reserve(student_id=101, book_id=book_id)
+    assert resv.ok is True
 
     # 3. Retire book
     del_res = json.loads(adapter.deleteBook(book_id))

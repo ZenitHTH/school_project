@@ -395,7 +395,7 @@ def test_booth_book_search_category_filter(booth_ui):
     assert cat_model.get(0).property("name").toString() == "ทุกหมวดหมู่"
     assert cat_model.property("count") == 3  # All + 2 categories
     total_all = results_list.property("count")
-    assert total_all >= 3
+    assert total_all == 3
 
     # Find index for "วรรณกรรม"
     lit_idx = next(
@@ -465,6 +465,7 @@ def test_lan_settings_dialog_height_wraps_content(booth_ui):
     dialog_h = dialog.property("height")
     assert dialog_h >= 250
     assert dialog_h >= children_h
+    assert dialog_h <= window.property("height")
     invoke(dialog, "close")
     process(booth_ui["app"])
 

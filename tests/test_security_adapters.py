@@ -107,8 +107,13 @@ def test_librarian_adapter_path_validation_and_secure_pdf_export(tmp_path, monke
             assert stat.S_IMODE(created_temp_pdf.stat().st_mode) == 0o600
 
         # Failed export with empty barcodes cleans up temp file instead of leaking 0-byte file
+        import tempfile
+        pdf_tmp = tmp_path / "pdf_tmp"
+        pdf_tmp.mkdir()
+        monkeypatch.setattr(tempfile, "gettempdir", lambda: str(pdf_tmp))
         before_msg = json.loads(adapter.exportLabelsPdf("[]", ""))
         assert before_msg["ok"] is False
+        assert list(pdf_tmp.glob("library_labels_*.pdf")) == []
 
         # openLocalFile rejects non-PDF, symlinks, and remote URLs; accepts real PDF via QUrl.fromLocalFile
         opened_urls = []

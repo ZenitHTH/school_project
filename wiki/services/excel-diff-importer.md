@@ -1,55 +1,141 @@
+---
+owners:
+  - core/importers/xlsx_validator.py
+  - core/importers/roster_parser.py
+  - core/importers/aux_sheet_parser.py
+  - core/importers/snapshot_extractor.py
+  - core/importers/build_db.py
+  - core/importers/xlsx_diff_importer.py
+  - apps/student_management_app/adapters/roster_import_helper.py
+tests:
+  - tests/test_importers.py
+  - tests/test_xlsx_diff_importer.py
+  - tests/test_security_rce.py
+  - tests/test_repositories.py
+last_synced: b260b0c
+---
+
 # Excel Roster Parser, Snapshot Extractor & Diff Importer (`core/importers/`)
 
 ## 1. Overview
-The importer package handles both full school-roster workbook ingestion (`build_db.py`, `snapshot_extractor.py`) and recurring term-over-term Excel roster diffs (`xlsx_diff_importer.py`). Instead of wiping existing data or causing primary key duplicate errors during annual promotions, `xlsx_diff_importer.py` calculates a structural diff against the database and applies promotions and term rollovers non-destructively.
+`core/importers/` powers three ingestion paths for Thai school roster workbooks (`.xlsx`):
+1. **Full destructive roster import** (`build_db.import_roster`, wrapped by `apps/student_management_app/adapters/roster_import_helper.py`).
+2. **Non-destructive term-over-term Excel diff import** (`xlsx_diff_importer.{calculate_xlsx_diff,apply_xlsx_diff}`).
+3. **Unified student sync workbook parsing** (`snapshot_extractor.extract_workbook_snapshot`, called via `build_db` re-export by `student_sync_loader.py` — see [[wiki/services/sync-service|Air-Gapped Sync & Unified Student Sync]]).
+
+```mermaid
+flowchart LR
+    Val["xlsx_validator.py"] --> Diff["xlsx_diff_importer.py"]
+    Val --> Helper["roster_import_helper.py"]
+    Val --> SyncLoader["student_sync_loader.py"]
+    Roster["roster_parser.py"] --> Diff
+    Roster --> Aux["aux_sheet_parser.py"]
+    Roster --> Snap["snapshot_extractor.py"]
+    Aux --> Snap
+    Snap --> Build["build_db.py (import_roster)"]
+    Helper --> Build
+    Snap -. "re-export" .-> Build
+    Build --> SyncLoader
+```
 
 ---
 
-## 2. Shared Roster Parser (`core/importers/roster_parser.py`)
-Consumed by `xlsx_diff_importer.py`, `snapshot_extractor.py`, and `build_db.py`:
-- **Streaming Read-Only Access**: `parse_grade_workbook(file_path)` opens `.xlsx` with `openpyxl.load_workbook(file_path, read_only=True, data_only=True)` and iterates `GRADE_SHEETS` (`ม.1` through `ม.6`) via `iter_grade_rows(ws)` with guaranteed `wb.close()`.
-- **Student ID & National ID Parsing**:
-  - `to_int(val)` parses `int`, finite `float`, digit strings, and `"123.0"` float-formatted strings.
-  - `clean_national_id(val)` cleans strings and integral floats without trailing `.0`.
-- **Name Splitting & Typo Normalization**:
-  - `PREFIXES` includes `"เด็กชาย"`, `"เด็กหญิง"`, `"นางสาว"`, `"น.ส."`, `"นาย"`, `"นาง"`, `"ด.ช."`, `"ด.ญ."` (`FEMALE_PREFIXES` includes `"น.ส."`).
-  - `split_name(raw_name)` normalizes `"เด้กหญิง"` / `"เด้กชาย"` typos before extracting `prefix`, `first_name`, `last_name`, `full_name`, and `gender` (`"M"` / `"F"`).
-- **Header Metadata & CE Year Normalization**:
-  - `_parse_header_meta(header)` parses `TITLE_RE`, `YEAR_RE`, and `SEM_RE`, converts Buddhist-era `year > 2400` to Common Era (`year - 543`), and strips leading `"รายชื่อนักเรียน"` and `ม.<g>/<r>` tokens (`ROOM_TOKEN_RE`) from `track`.
-- **Date Normalization**:
-  - `normalize_date(val)` normalizes `datetime`/`date`, positive finite Excel serial numbers (`0 < val < 2958465` from `_EXCEL_EPOCH = 1899-12-30`), and `DD/MM/YYYY` strings via `_format_ymd`, converting Buddhist-era years (`> 2400`) to CE ISO dates.
+## 2. Structural Validation (`core/importers/xlsx_validator.py`)
+- **`validate_xlsx_structure(file_path) -> Result`**:
+  - Checks file existence; reads sheet names via `openpyxl.load_workbook(..., read_only=True)` when installed, otherwise falls back to `zipfile` + `xl/workbook.xml` parsed with `xml.etree.ElementTree` capped at `_MAX_WORKBOOK_XML_BYTES` (10 MB).
+  - Requires all six `GRADE_SHEETS` (`ม.1`–`ม.6`).
+- **`validate_sqlite_file(file_path, conn=None) -> Result`**:
+  - Opens read-only URI (`?mode=ro`) with `PRAGMA trusted_schema = OFF`.
+  - Excludes views and `CREATE VIRTUAL TABLE` entries; requires 7 regular tables (`students`, `enrollments`, `room_changes`, `transfers_out`, `transfers_in`, `leave_of_absence`, `retentions`) plus `students.{student_id,full_name}`.
+  - Currently called only in tests (no production callers in `apps/` or `core/`).
+- **`check_live_data_exists(conn) -> Tuple[bool, str]`**:
+  - Returns `(True, reason)` if `activity_log` or `loans` contains any rows. Used by `roster_import_helper.execute_safe_roster_import` before destructive wipes.
 
 ---
 
-## 3. Workbook Snapshot Extraction & Precedence (`snapshot_extractor.py`, `aux_sheet_parser.py`, `build_db.py`)
-Used by `build_db.import_roster` and unified sync (`student_sync_loader.py`):
-- **`extract_workbook_snapshot(wb) -> Tuple[Dict[str, Any], List[str]]`**:
-  - Collects grade-sheet rows (`_collect_grade_rows`) and auxiliary sheets (`extract_all_aux_sheets` in `core/importers/aux_sheet_parser.py`: `ย้ายออก`, `ย้ายออกส่งเขต1`, `ย้ายออกส่งเขต (2)`, `ย้ายเข้า`, `ย้ายห้อง`, `รายชื่อพักการเรียน`, `รายชื่อไม่ได้เลื่อนชั้นปี69`, `รายชื่อไม่ได้เลื่อนชั้นปี68`, `นักเรียนม.3ชั้น`).
-  - Emits non-fatal warnings for duplicate `student_id` in grade or transfer-out sheets, shifted/non-digit or duplicate `national_id` (`check_national_id_anomaly`), and skipped `ย้ายห้อง` rows lacking a `student_id`.
-- **Name & National ID Protection**:
-  - `_build_students_map` sources `full_name` and name parts from grade sheets first; auxiliary `hints` only create records for students absent from grade sheets and never overwrite existing grade-sheet names (`upsert_student(..., overwrite_name=False)` in `build_db.py`), while `national_id` is preserved via `COALESCE` / fallback.
-- **Authoritative Status Precedence (`_resolve_status`, `_apply_status_precedence`)**:
-  - `active_ids` are students present in the latest `(academic_year, semester)` found across grade sheets.
-  - Students in `active_ids` remain `"active"` unless a `transfers_out` or `leave_of_absence` record carries an ISO date strictly after `term_start` (`{year}-05-01` for semester 1, `{year}-11-01` for semester 2), in which case `"transferred_out"` takes precedence on ties or later dates.
-  - Students absent from `active_ids` resolve to `"transferred_out"` over `"on_leave"`, unless a valid `leave_date` is strictly newer than `transfer_date`.
+## 3. Shared Roster Parser (`core/importers/roster_parser.py`)
+Pure read-only parser with zero `core/` or `data/` imports (lazy-imports `openpyxl` inside `parse_grade_workbook`).
+- **Streaming**: `parse_grade_workbook(file_path)` opens `.xlsx` with `read_only=True, data_only=True`, iterates `GRADE_SHEETS` (`ม.1`–`ม.6`) via `iter_grade_rows(ws)`, and closes `wb` in `finally`.
+- **Numbers & IDs**: `to_int(val)` handles `int`, finite `float`, digit strings, and `"123.0"`; `clean_national_id(val)` strips trailing `.0` from integral floats.
+- **Name Splitting & Typo Fix**: `PREFIXES` covers `"เด็กชาย"`, `"เด็กหญิง"`, `"นางสาว"`, `"น.ส."`, `"นาย"`, `"นาง"`, `"ด.ช."`, `"ด.ญ."` (`MALE_PREFIXES` / `FEMALE_PREFIXES`). `split_name(raw_name)` normalizes `"เด้กหญิง"` → `"เด็กหญิง"` and `"เด้กชาย"` → `"เด็กชาย"` before splitting `prefix`, `first_name`, `last_name`, `full_name`, and `gender` (`"M"` / `"F"`).
+- **Header Metadata & CE Year**: `_parse_header_meta(header)` extracts grade/room (`TITLE_RE`), year (`YEAR_RE`, BE `> 2400` → `year - 543`), semester (`SEM_RE`), and `track` (stripping `"รายชื่อนักเรียน"`, `"ภาคเรียนที่"`, and `ROOM_TOKEN_RE` tokens).
+- **Dates**: `normalize_date(val)` handles `datetime`/`date`, positive finite Excel serial numbers (`0 < val < 2958465`, `_EXCEL_EPOCH = 1899-12-30`), and `DD/MM/YYYY` strings via `_format_ymd` (BE `> 2400` → CE ISO date).
 
 ---
 
-## 4. Excel Diff Importer (`core/importers/xlsx_diff_importer.py`)
+## 4. Auxiliary Sheet Parser (`core/importers/aux_sheet_parser.py`)
+Consumes `roster_parser.{clean,clean_national_id,col,normalize_date,to_int}`. `extract_all_aux_sheets(wb, nid_owners, warnings)` parses optional worksheets when present:
+- **Transfers Out** (`TRANSFER_OUT_SHEETS`): `("ย้ายออก", 1)`, `("ย้ายออกส่งเขต1", 3)`, `("ย้ายออกส่งเขต (2)", 3)` (second element is `header_rows`). Warns on duplicate `student_id`.
+- **Transfers In**: `"ย้ายเข้า"` (`min_row=4`, prefers `new_id` over `old_id`).
+- **Room Changes**: `"ย้ายห้อง"` (`min_row=5`, warns on count of skipped rows that have a name but no `student_id`).
+- **Leave of Absence**: `"รายชื่อพักการเรียน"` (`min_row=4`).
+- **Retentions**: `"รายชื่อไม่ได้เลื่อนชั้นปี69"` (`min_row=2, year=2026, mode="69"`), `"รายชื่อไม่ได้เลื่อนชั้นปี68"` (`min_row=3, year=2025, mode="68"`), `"นักเรียนม.3ชั้น"` (`min_row=2, year=None, mode="repeat"`).
+- **Anomaly Check**: `check_national_id_anomaly` flags non-digit/shifted or duplicate `national_id` values across grade, transfer-out, and leave sheets without aborting import.
 
-### 4.1 Diff Calculation (`calculate_xlsx_diff`)
-- Queries each student's latest enrollment ordered by `(academic_year DESC, semester DESC, id DESC)`.
-- Normalizes both detected and explicit `academic_year` values to CE (`_normalize_academic_year`: `year - 543` if `> 2400`).
-- Returns a `Result[dict, str]` containing:
-  1. `new_students`: Students in the Excel file whose IDs do not exist in the database.
-  2. `grade_room_changes`: Existing students moving to a new grade/room or rolling over to a new academic year/semester in the same room (`room_changed or term_changed`).
-  3. `missing_students`: Active students in DB not present in the current Excel roster.
-  4. `identity_conflicts`: Students whose registered `full_name` differs between the file and database (carrying `prefix`, `first_name`, `last_name`, `gender`).
-  5. **Warnings**: Attached via `.with_warning(...)` when identity conflicts or missing active students are detected.
+---
 
-### 4.2 Atomic Application (`apply_xlsx_diff`)
-- Executed inside a single SQLite transaction `with conn:` with CE `academic_year` normalization (`_normalize_academic_year`).
-- Upserts new students into `students` (preserving existing `national_id`/`gender` via `COALESCE`).
-- Upserts enrollment records into `enrollments` (`ON CONFLICT(student_id, academic_year, semester, grade_level, room) DO UPDATE SET track = excluded.track, seq_no = excluded.seq_no`) without modifying historical terms.
-- Applies name/prefix/gender updates (`_apply_name_updates`) for `identity_conflicts`.
-- Records `xlsx_diff_import` in `activity_log` via `record_activity`.
+## 5. Snapshot Extractor & `build_db.py` Pipeline
+
+### 5.1 `core/importers/snapshot_extractor.py`
+`extract_workbook_snapshot(wb) -> Tuple[Dict[str, Any], List[str]]`:
+1. `_collect_grade_rows`: iterates `ม.1`–`ม.6`, warns on duplicate `student_id` or `national_id` anomalies, and computes `active_ids` (students present in the latest `(academic_year, semester)`).
+2. `aux_sheet_parser.extract_all_aux_sheets`: collects all 5 aux lists plus `(student_id, national_id, raw_name)` `hints`.
+3. `_build_students_map`: sources names from grade sheets first; aux `hints` only insert students missing from grade sheets and never overwrite existing grade-sheet names (`national_id` uses fallback preservation).
+4. `_dedupe_enrollments`: deduplicates on `(student_id, academic_year, semester, grade_level, room)`.
+5. `_apply_status_precedence` / `_resolve_status`:
+   - Term start is computed as `{det_yr}-11-01` (semester 2) or `{det_yr}-05-01` (semester 1).
+   - Students in `active_ids` remain `"active"` unless a `transfers_out` or `leave_of_absence` record has an ISO date strictly after `term_start` (`"transferred_out"` wins ties).
+   - Students absent from `active_ids` resolve to `"transferred_out"` over `"on_leave"` unless max ISO `leave_date > max transfer_date`.
+
+### 5.2 `core/importers/build_db.py`
+- Serves as a **re-export facade** (`__all__`) for symbols from `roster_parser`, `aux_sheet_parser`, and `snapshot_extractor`, plus legacy `parse_*` helpers (`parse_grade_sheet`, `parse_transfers_out`, `parse_transfers_in`, `parse_room_changes`, `parse_leave`, `parse_retentions_69`, `parse_retentions_68`, `parse_repeat_room`).
+- **`import_roster(xlsx_path, conn=None, db_path=None) -> Result`**:
+  - Opens workbook `read_only=True, data_only=True`.
+  - Sets `PRAGMA foreign_keys = OFF`, runs `with conn:` wiping 7 tables (`retentions`, `leave_of_absence`, `transfers_in`, `transfers_out`, `room_changes`, `enrollments`, `students`), runs `extract_workbook_snapshot` (with a monkeypatch guard if `parse_grade_sheet` is replaced), writes all rows via `_write_snapshot`, attaches anomaly warnings, and restores `PRAGMA foreign_keys = ON` + `wb.close()` in `finally`.
+- CLI entrypoint (`__main__`): `python -m core.importers.build_db [xlsx_path] [db_path]` (defaults: `default.profraw.xlsx` → `school.sqlite`).
+- App callers:
+  - `apps/student_management_app/adapters/roster_import_helper.py`: `execute_safe_roster_import` (validates + checks `check_live_data_exists` before calling `import_roster`) and `execute_forced_roster_import` (skips live-data check). Records `first_launch_done = '1'` in `sync_state` and logs `student.import_xlsx`.
+  - `apps/librarian_management_app/adapters/librarian_admin_adapter.py`: calls `import_roster` directly during legacy roster import.
+
+---
+
+## 6. Excel Diff Importer (`core/importers/xlsx_diff_importer.py`)
+`student_admin_adapter.py` validates with `validate_xlsx_structure` first, then calls `calculate_xlsx_diff` and `apply_xlsx_diff`. **`xlsx_diff_importer.py` does NOT call `xlsx_validator` or `aux_sheet_parser` internally** (grade sheets only).
+
+### 6.1 Diff Calculation (`calculate_xlsx_diff`)
+- Calls `parse_roster_sheets` → `roster_parser.parse_grade_workbook`.
+- Compares against `_fetch_db_students(conn)` (latest enrollment ordered by `academic_year DESC, semester DESC, id DESC`).
+- Normalizes detected and explicit `academic_year` values to CE (`_normalize_academic_year`).
+- Returns `Result.success({...})` with:
+  - `new_students`: IDs absent from DB.
+  - `grade_room_changes`: existing students where `room_changed or term_changed`.
+  - `missing_students`: `'active'` DB students absent from file.
+  - `identity_conflicts`: matching IDs whose `full_name` differs between file and DB.
+  - Non-fatal warnings attached via `.with_warning(...)` for conflicts and missing students.
+
+### 6.2 Atomic Application (`apply_xlsx_diff`)
+Inside `with conn:` with CE `academic_year` normalization:
+1. `_upsert_new_student`: upserts `students` (preserving `national_id`/`gender` via `COALESCE`) and enrollment.
+2. `_upsert_enrollment`: `ON CONFLICT(student_id, academic_year, semester, grade_level, room) DO UPDATE SET track=excluded.track, seq_no=excluded.seq_no` (preserves historical terms).
+3. `_apply_name_updates`: updates `prefix`, `first_name`, `last_name`, `full_name`, `gender` for `identity_conflicts` (falls back to `split_name` if first/last names are both `None`).
+4. `record_activity(conn, action="xlsx_diff_import", entity_type="enrollment", entity_id="bulk", ...)`.
+
+---
+
+## 7. Known Caveats / Code Drift
+- **Hardcoded retention sheet years**: `aux_sheet_parser.extract_all_aux_sheets` hardcodes `"รายชื่อไม่ได้เลื่อนชั้นปี69"` → CE `2026` and `"รายชื่อไม่ได้เลื่อนชั้นปี68"` → CE `2025` (new annual sheets require code updates).
+- **`_apply_name_updates` audit gap**: `xlsx_diff_importer._apply_name_updates` overwrites student name columns in `students` without inserting an audit row into `student_name_changes` (only the bulk `xlsx_diff_import` entry appears in `activity_log`).
+- **Missing-student policy in diff importer**: `calculate_xlsx_diff` reports `missing_students`, but `apply_xlsx_diff` does not change their status.
+- **No internal validator/aux parsing in `xlsx_diff_importer`**: callers must run `xlsx_validator.validate_xlsx_structure` themselves, and auxiliary sheets (`ย้ายออก`, `ย้ายเข้า`, `ย้ายห้อง`, `รายชื่อพักการเรียน`, retentions) are ignored by the diff flow (use unified sync for full aux ingestion).
+- **Thai term-start heuristic**: `snapshot_extractor._apply_status_precedence` assumes fixed term start dates (`May 1` for sem 1, `Nov 1` for sem 2).
+- **Legacy `parse_*` helpers**: `build_db.parse_transfers_*`, `parse_room_changes`, `parse_leave`, `parse_retentions_*`, and `parse_repeat_room` have no production callers.
+
+## Related Pages
+- [[wiki/index|Wiki Index]]
+- [[wiki/services/student-service|Student & Enrollment Services]]
+- [[wiki/services/sync-service|Air-Gapped Sync & Unified Student Sync]]
+- [[wiki/database/schema|Database Schema]]
+- [[wiki/database/encryption-and-security|Encryption & Security]]
+- [[wiki/apps/student-management-app|Student Management App]]
+- [[wiki/apps/librarian-management-app|Librarian Management App]]
+- [[wiki/glossary|Domain Glossary]]

@@ -22,7 +22,17 @@ def test_bundled_fonts_directory_contains_font_files():
     font_dir = get_bundled_fonts_dir()
     assert os.path.isdir(font_dir)
     files = os.listdir(font_dir)
-    required = ["NotoSansThai-Regular.ttf", "NotoSansThai-Bold.ttf", "THSarabunNew.ttf", "Tahoma.ttf"]
+    required = [
+        "NotoSansThai-Regular.ttf",
+        "NotoSansThai-Bold.ttf",
+        "THSarabunNew.ttf",
+        "THSarabunNew-Bold.ttf",
+        "THSarabun.ttf",
+        "THSarabun-Bold.ttf",
+        "Tahoma.ttf",
+        "Tahoma-Bold.ttf",
+        "SukhumvitSet.ttc",
+    ]
     for req in required:
         assert req in files, f"Missing required font: {req}"
 
@@ -30,18 +40,23 @@ def test_bundled_fonts_directory_contains_font_files():
 def test_register_bundled_fonts_loads_families(qapp):
     families = register_bundled_fonts()
     assert len(families) > 0
-    assert any("Noto Sans Thai" in f for f in families)
-    assert any("TH Sarabun New" in f for f in families)
+    for expected in ("Noto Sans Thai", "TH Sarabun New", "Tahoma"):
+        assert any(expected in f for f in families), f"Missing font family: {expected}"
     noto_sub = [s.lower() for s in QFont.substitutes("Noto Sans")]
     assert any("noto sans thai" in s for s in noto_sub)
 
 
 def test_bundled_fonts_qml_loads(qapp):
+    # Note: BundledFonts.qml is currently unused in prod (fonts register via Python).
     engine = QQmlApplicationEngine()
-    engine.addImportPath(os.path.abspath("apps"))
-    engine.addImportPath(os.path.abspath("apps/common_qml"))
-    engine.load(os.path.abspath("apps/common_qml/BundledFonts.qml"))
-    assert len(engine.rootObjects()) > 0
+    try:
+        engine.addImportPath(os.path.abspath("apps"))
+        engine.addImportPath(os.path.abspath("apps/common_qml"))
+        engine.load(os.path.abspath("apps/common_qml/BundledFonts.qml"))
+        assert len(engine.rootObjects()) > 0
+    finally:
+        engine.deleteLater()
+        qapp.processEvents()
 
 
 def test_packaging_specs_include_fonts_and_scripts():

@@ -1,12 +1,27 @@
 import os
 
 
-def filter_linux_binaries(binaries):
-    exclude_prefixes = ("libglib", "libgio", "libgobject", "libgmodule")
-    return [
-        x for x in binaries
-        if not any(os.path.basename(x[0]).lower().startswith(p) for p in exclude_prefixes)
+def _run_spec_linux_binary_filter(spec_rel: str, sample_binaries):
+    """AST-extract and execute the real Linux EXCLUDE_BINARIES filter from a .spec file."""
+    import ast
+    import types
+
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    spec_path = os.path.join(repo_root, spec_rel)
+    with open(spec_path, "r", encoding="utf-8") as f:
+        source = f.read()
+    tree = ast.parse(source, filename=spec_path)
+    linux_ifs = [
+        node for node in tree.body
+        if isinstance(node, ast.If) and "linux" in ast.unparse(node.test)
     ]
+    assert linux_ifs, f"{spec_rel} missing Linux binary exclusion block"
+    mod = ast.Module(body=linux_ifs, type_ignores=[])
+    analysis = types.SimpleNamespace(binaries=list(sample_binaries))
+    fake_sys = types.SimpleNamespace(platform="linux")
+    ns = {"sys": fake_sys, "os": os, "a": analysis}
+    exec(compile(mod, spec_path, "exec"), ns)
+    return analysis.binaries
 
 
 def test_filter_linux_binaries():
@@ -19,15 +34,19 @@ def test_filter_linux_binaries():
         ("libcrypto.so.3", "/usr/lib/libcrypto.so.3", "BINARY"),
     ]
 
-    filtered = filter_linux_binaries(sample_binaries)
-    names = [x[0] for x in filtered]
-
-    assert "libsqlite3.so.0" in names
-    assert "libcrypto.so.3" in names
-    assert "libglib-2.0.so.0" not in names
-    assert "libgio-2.0.so.0" not in names
-    assert "libgobject-2.0.so.0" not in names
-    assert "libgmodule-2.0.so.0" not in names
+    for spec_rel in (
+        "packaging/librarian_management.spec",
+        "packaging/student_management.spec",
+        "packaging/booth_app.spec",
+    ):
+        filtered = _run_spec_linux_binary_filter(spec_rel, sample_binaries)
+        names = [x[0] for x in filtered]
+        assert "libsqlite3.so.0" in names, spec_rel
+        assert "libcrypto.so.3" in names, spec_rel
+        assert "libglib-2.0.so.0" not in names, spec_rel
+        assert "libgio-2.0.so.0" not in names, spec_rel
+        assert "libgobject-2.0.so.0" not in names, spec_rel
+        assert "libgmodule-2.0.so.0" not in names, spec_rel
 
 
 def test_build_rpm_script_uses_absolute_path():

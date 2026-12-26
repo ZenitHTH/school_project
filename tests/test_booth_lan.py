@@ -22,8 +22,8 @@ def _make_seeded_conn():
     conn.execute("PRAGMA foreign_keys = ON;")
     apply_migrations(conn)
     conn.execute(
-        "INSERT INTO students (student_id, full_name, status) VALUES "
-        "(3001, 'นักเรียน ทดสอบ', 'active')"
+        "INSERT INTO students (student_id, national_id, full_name, status) VALUES "
+        "(3001, '1234567890123', 'นักเรียน ทดสอบ', 'active')"
     )
     conn.commit()
     book_id = book_repo.add_book(conn, title="คู่มือ LAN", author="ผู้แต่ง", isbn="978-001")
@@ -111,6 +111,7 @@ def test_lan_server_health_students_copy_checkout_return():
         assert st == 200 and students["ok"] is True
         assert len(students["data"]) == 1
         assert students["data"][0]["student_id"] == 3001
+        assert "national_id" not in students["data"][0], "PII national_id must be stripped over LAN"
 
         st, _, copy_res = _raw_request(server.port, "GET", "/api/copies/BK-001", headers=hdrs)
         assert st == 200 and copy_res["ok"] is True
@@ -210,13 +211,47 @@ def test_lan_client_handles_offline_server_gracefully():
         health = client.health()
         assert health["ok"] is False
         assert "error" in health and health["error"]
-        assert client.is_database_empty() is False
-        assert client.search_students("3001") == []
         assert client.get_copy_by_barcode("BK-001")["ok"] is False
         assert client.checkout(3001, "BK-001")["ok"] is False
         assert client.return_by_barcode("BK-001")["ok"] is False
     finally:
         client.close()
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: BoothLanClient.is_database_empty() returns False when server is unreachable")
+def test_lan_client_offline_is_database_empty_not_false():
+    from core.network.lan_client import BoothLanClient
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        unused_port = s.getsockname()[1]
+
+    client = BoothLanClient(host="127.0.0.1", port=unused_port, token="tok", timeout=0.5)
+    try:
+        assert client.is_database_empty() is True
+    finally:
+        client.close()
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: BoothLanServer._list_payload masks service failures as HTTP 200 ok=True data=[]")
+def test_lan_server_list_endpoint_surfaces_service_error(monkeypatch):
+    from core.library.services.catalog_service import CatalogService
+    from core.network.lan_server import BoothLanServer
+    from core.shared.result import Result
+
+    conn = _make_seeded_conn()
+    monkeypatch.setattr(CatalogService, "list_categories", lambda self: Result.fail("db failure"))
+    server = BoothLanServer(conn, host="127.0.0.1", port=0, token="tok")
+    server.start()
+    try:
+        st, _, data = _raw_request(
+            server.port, "GET", "/api/categories", headers={"X-Booth-Token": "tok"}
+        )
+        assert data.get("ok") is False, f"Expected ok=False on service failure, got HTTP {st}: {data}"
+    finally:
+        server.stop()
+        conn.close()
 
 
 def test_lan_client_reconnects_after_server_restart():
@@ -243,11 +278,11 @@ def test_lan_client_reconnects_after_server_restart():
         conn.close()
 
 
-def test_udp_discovery_finds_responder():
+def test_udp_discovery_finds_responder_authenticated():
     from core.network.lan_discovery import LanDiscoveryResponder, discover_librarian
 
     responder = LanDiscoveryResponder(
-        http_port=8765, discovery_port=0, bind_host="127.0.0.1"
+        http_port=8765, discovery_port=0, bind_host="127.0.0.1", token="secret-tok"
     )
     responder.start()
     try:
@@ -255,12 +290,41 @@ def test_udp_discovery_finds_responder():
             discovery_port=responder.discovery_port,
             timeout=1.0,
             broadcast_addr="127.0.0.1",
+            token="secret-tok",
         )
         assert result is not None
         assert result["host"] == "127.0.0.1"
         assert result["port"] == 8765
         assert isinstance(result["version"], str) and result["version"]
+
+        wrong = discover_librarian(
+            discovery_port=responder.discovery_port,
+            timeout=0.15,
+            broadcast_addr="127.0.0.1",
+            token="wrong-tok",
+        )
+        assert wrong is None
     finally:
+        responder.stop()
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: LanDiscoveryResponder serves unsigned static payload to bare magic even when token is configured")
+def test_udp_discovery_rejects_unsigned_bare_request_when_token_set():
+    import socket
+    from core.network.lan_discovery import DISCOVERY_MAGIC, LanDiscoveryResponder
+
+    responder = LanDiscoveryResponder(
+        http_port=8765, discovery_port=0, bind_host="127.0.0.1", token="secret-tok"
+    )
+    responder.start()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.settimeout(0.2)
+    try:
+        sock.sendto(DISCOVERY_MAGIC, ("127.0.0.1", responder.discovery_port))
+        with pytest.raises(socket.timeout):
+            sock.recvfrom(4096)
+    finally:
+        sock.close()
         responder.stop()
 
 
@@ -380,7 +444,12 @@ def test_lan_search_books_by_query_and_category():
 
 
 def test_lan_search_books_invalid_query_params_safe():
-    from core.network.lan_server import BoothLanServer
+    from core.network.lan_server import BoothLanServer, _parse_clamped_int
+
+    assert _parse_clamped_int("9999", 50, 1, 200) == 200
+    assert _parse_clamped_int("-5", 50, 1, 200) == 1
+    assert _parse_clamped_int("abc", 50, 1, 200) == 50
+    assert _parse_clamped_int("999999", 0, 0, 100000) == 100000
 
     conn, _, _ = _make_catalog_conn()
     server = BoothLanServer(conn, host="127.0.0.1", port=0, token="tok")
@@ -396,7 +465,8 @@ def test_lan_search_books_invalid_query_params_safe():
         assert st == 200
         assert data["ok"] is True
         assert isinstance(data["data"], list)
-        assert len(data["data"]) >= 1
+        # limit=-5 clamps to 1, offset=xyz defaults to 0
+        assert len(data["data"]) == 1
 
         st2, _, data2 = _raw_request(
             server.port,
@@ -412,7 +482,8 @@ def test_lan_search_books_invalid_query_params_safe():
         conn.close()
 
 
-def test_lan_catalog_offline_returns_empty_list():
+@pytest.mark.xfail(strict=True, reason="Prod bug: BoothLanClient._get_list swallows offline/auth errors and returns empty []")
+def test_lan_catalog_offline_surfaces_error():
     import socket
     from core.network.lan_client import BoothLanClient
 
@@ -422,8 +493,7 @@ def test_lan_catalog_offline_returns_empty_list():
 
     client = BoothLanClient(host="127.0.0.1", port=unused_port, token="tok", timeout=0.5)
     try:
-        assert client.list_categories() == []
-        assert client.search_books("ฟิสิกส์") == []
-        assert client.search_books("", category_id=1) == []
+        with pytest.raises((OSError, RuntimeError)):
+            client.list_categories()
     finally:
         client.close()

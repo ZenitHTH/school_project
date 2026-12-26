@@ -62,123 +62,166 @@ def test_styled_search_field_scales_height(qapp):
 
 
 def test_circulation_desk_no_text_overlap(qapp, tmp_path):
-    _engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
-    stack = win.findChild(object, "librarianStack")
-    stack.setProperty("currentIndex", 1)  # Circulation Desk View
-    _process_events(qapp, 10)
+    engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
+    try:
+        win.findChild(object, "navBtnCirculation").clicked.emit()
+        _process_events(qapp, 10)
 
-    student_col = win.findChild(object, "studentCol")
-    row = student_col.children()[1]
-    name_lbl = win.findChild(object, "checkoutStudentName")
+        student_col = win.findChild(object, "studentCol")
+        row = student_col.children()[1]
+        name_lbl = win.findChild(object, "checkoutStudentName")
 
-    # Allow Qt Quick's offscreen layout polish frame (~5ms) to settle after tab switch
-    deadline = time.time() + 2.0
-    while name_lbl.property("y") == 0 and time.time() < deadline:
-        time.sleep(0.005)
-        _process_events(qapp)
+        # Allow Qt Quick's offscreen layout polish frame (~5ms) to settle after tab switch
+        deadline = time.time() + 2.0
+        while name_lbl.property("y") == 0 and time.time() < deadline:
+            time.sleep(0.005)
+            _process_events(qapp)
 
-    assert name_lbl.property("y") >= row.property("y") + row.property("height")
-    conn.close()
+        assert name_lbl.property("y") >= row.property("y") + row.property("height")
+    finally:
+        engine.deleteLater()
+        _process_events(qapp, 2)
+        conn.close()
 
 
 def test_inventory_pane_header_no_overlap(qapp, tmp_path):
-    _engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
-    stack = win.findChild(object, "librarianStack")
-    stack.setProperty("currentIndex", 0)  # Catalog View with right pane
-    _process_events(qapp, 10)
+    engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
+    try:
+        # BookInventoryRightPane lives on the Book Entry / Generator page (not Catalog)
+        win.findChild(object, "navBtnGenerator").clicked.emit()
+        _process_events(qapp, 10)
 
-    badge = win.findChild(object, "inventorySummaryBadge")
-    badge_row = badge.parent()
-    search_inp = win.findChild(object, "inventorySearchInput")
-    search_row = search_inp.parent()
+        badge = win.findChild(object, "inventorySummaryBadge")
+        assert badge is not None and badge.isVisible() is True
+        badge_row = badge.parent()
+        search_inp = win.findChild(object, "inventorySearchInput")
+        search_row = search_inp.parent()
 
-    assert search_row.property("y") >= badge_row.property("y") + badge_row.property("height")
-    conn.close()
+        assert search_row.property("y") >= badge_row.property("y") + badge_row.property("height")
+    finally:
+        engine.deleteLater()
+        _process_events(qapp, 2)
+        conn.close()
 
 
 def test_settings_view_labels_positive_spacing(qapp, tmp_path):
-    _engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
-    settings_view = win.findChild(object, "settingsView")
-    combo = settings_view.findChild(object, "fontFamilyCombo")
-    slider = settings_view.findChild(object, "scaleSlider")
+    engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
+    try:
+        win.findChild(object, "navBtnSettings").clicked.emit()
+        _process_events(qapp, 10)
+        settings_view = win.findChild(object, "settingsView")
+        combo = settings_view.findChild(object, "fontFamilyCombo")
+        slider = settings_view.findChild(object, "scaleSlider")
 
-    # Wait for the font-scaling layout to settle; a fixed processEvents
-    # count can be insufficient under load (template control sizes arrive late)
-    deadline = time.time() + 10.0
-    while slider.property("height") < 24 and time.time() < deadline:
-        _process_events(qapp)
+        deadline = time.time() + 10.0
+        while slider.property("height") < 24 and time.time() < deadline:
+            _process_events(qapp)
 
-    assert combo.property("height") >= 30
-    assert slider.property("height") >= 24
-    conn.close()
+        assert combo.property("height") >= 30
+        assert slider.property("height") >= 24
+    finally:
+        engine.deleteLater()
+        _process_events(qapp, 2)
+        conn.close()
 
 
 def test_librarian_sidebar_nav_btn_height_and_bounds(qapp, tmp_path):
-    _engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
-    nav_btn = win.findChild(object, "navBtnSettings")
-    sidebar = win.findChild(object, "sidebarNavRect")
+    engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
+    try:
+        nav_btn = win.findChild(object, "navBtnSettings")
+        sidebar = win.findChild(object, "sidebarNavRect")
 
-    assert nav_btn.property("height") >= 38
-    assert nav_btn.property("implicitHeight") >= 38
-    assert sidebar.property("width") >= 260
-    assert nav_btn.property("textElideMode") == 1
-    assert nav_btn.property("textClip") is True
-    conn.close()
+        assert nav_btn.property("height") >= 38
+        assert nav_btn.property("implicitHeight") >= 38
+        assert sidebar.property("width") >= 260
+        assert nav_btn.property("textElideMode") == 1  # Qt.ElideRight
+        assert nav_btn.property("textClip") is True
+    finally:
+        engine.deleteLater()
+        _process_events(qapp, 2)
+        conn.close()
 
 
 def test_right_pane_print_button_within_card_bounds(qapp, tmp_path):
-    _engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
-    stack = win.findChild(object, "librarianStack")
-    stack.setProperty("currentIndex", 6)
-    _process_events(qapp, 10)
+    engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
+    try:
+        win.findChild(object, "navBtnGenerator").clicked.emit()
+        _process_events(qapp, 10)
 
-    btn = win.findChild(object, "btnGoToPrintPage")
-    parent_w = btn.parent().property("width")
-    btn_right = btn.property("x") + btn.property("width")
+        btn = win.findChild(object, "btnGoToPrintPage")
+        assert btn is not None and btn.isVisible() is True
+        parent_w = btn.parent().property("width")
+        btn_right = btn.property("x") + btn.property("width")
 
-    assert btn is not None
-    assert btn_right <= parent_w + 2
-    conn.close()
+        assert btn_right <= parent_w + 2
+    finally:
+        engine.deleteLater()
+        _process_events(qapp, 2)
+        conn.close()
 
 
 def test_category_management_pills_and_button_height(qapp, tmp_path):
-    _engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
-    gen_list = win.findChild(object, "genBarcodesList")
-    del_comp = gen_list.property("delegate")
-    del_item = del_comp.create(_engine.rootContext())
+    engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
+    del_item = None
+    try:
+        gen_list = win.findChild(object, "genBarcodesList")
+        del_comp = gen_list.property("delegate")
+        del_item = del_comp.create(engine.rootContext())
+        _process_events(qapp, 5)
 
-    cat_pill = del_item.findChild(object, "categoryPillRect")
-    copy_pill = del_item.findChild(object, "copyCountPillRect")
-    btn_add = del_item.findChild(object, "btnAddCopiesRow")
+        cat_pill = del_item.findChild(object, "categoryPillRect")
+        copy_pill = del_item.findChild(object, "copyCountPillRect")
+        btn_add = del_item.findChild(object, "btnAddCopiesRow")
 
-    assert cat_pill.property("height") >= 24
-    assert copy_pill.property("height") >= 24
-    assert btn_add.property("height") >= 28
-    conn.close()
+        assert cat_pill.property("height") >= 24
+        assert copy_pill.property("height") >= 24
+        assert btn_add.property("height") >= 28
+    finally:
+        if del_item is not None:
+            del_item.deleteLater()
+        engine.deleteLater()
+        _process_events(qapp, 2)
+        conn.close()
 
 
 def test_inventory_books_list_delegate_scales_with_font_size(qapp, tmp_path):
-    _engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
-    inv_list = win.findChild(object, "inventoryBooksList")
-    del_comp = inv_list.property("delegate")
-    del_item = del_comp.create(_engine.rootContext())
-    title_text = del_item.findChild(object, "invBookTitleText")
+    engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
+    del_item = None
+    try:
+        inv_list = win.findChild(object, "inventoryBooksList")
+        del_comp = inv_list.property("delegate")
+        del_item = del_comp.create(engine.rootContext())
+        _process_events(qapp, 5)
+        title_text = del_item.findChild(object, "invBookTitleText")
 
-    assert del_item.property("implicitHeight") >= 48
-    assert title_text.property("font").pixelSize() >= 14
-    conn.close()
+        assert del_item.property("implicitHeight") >= 48
+        assert title_text.property("font").pixelSize() >= 14
+    finally:
+        if del_item is not None:
+            del_item.deleteLater()
+        engine.deleteLater()
+        _process_events(qapp, 2)
+        conn.close()
 
 
 def test_category_management_delegate_scales_with_font_size(qapp, tmp_path):
-    _engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
-    gen_list = win.findChild(object, "genBarcodesList")
-    del_comp = gen_list.property("delegate")
-    del_item = del_comp.create(_engine.rootContext())
-    title_text = del_item.findChild(object, "catBookTitleText")
+    engine, conn, win = _launch_librarian_with_large_font(qapp, tmp_path)
+    del_item = None
+    try:
+        gen_list = win.findChild(object, "genBarcodesList")
+        del_comp = gen_list.property("delegate")
+        del_item = del_comp.create(engine.rootContext())
+        _process_events(qapp, 5)
+        title_text = del_item.findChild(object, "catBookTitleText")
 
-    assert del_item.property("implicitHeight") >= 50
-    assert title_text.property("font").pixelSize() >= 14
-    conn.close()
+        assert del_item.property("implicitHeight") >= 50
+        assert title_text.property("font").pixelSize() >= 14
+    finally:
+        if del_item is not None:
+            del_item.deleteLater()
+        engine.deleteLater()
+        _process_events(qapp, 2)
+        conn.close()
 
 
 def test_student_sidebar_responsive_bounds(qapp, tmp_path):
@@ -191,11 +234,14 @@ def test_student_sidebar_responsive_bounds(qapp, tmp_path):
     engine.rootContext().setContextProperty("studentAdmin", adapter)
     engine.addImportPath(os.path.abspath("apps"))
     engine.load("apps/student_management_app/qml/Main.qml")
-    win = engine.rootObjects()[0]
-
-    sidebar = win.findChild(object, "studentSidebarNavRect")
-    assert sidebar is not None
-    assert sidebar.property("width") >= 260
-    conn.close()
+    try:
+        win = engine.rootObjects()[0]
+        sidebar = win.findChild(object, "studentSidebarNavRect")
+        assert sidebar is not None
+        assert sidebar.property("width") >= 260
+    finally:
+        engine.deleteLater()
+        _process_events(qapp, 2)
+        conn.close()
 
 

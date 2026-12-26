@@ -20,7 +20,6 @@ ALIGN_VCENTER = 128  # TextInput.AlignVCenter / Text.AlignVCenter
 
 @pytest.fixture(scope="session")
 def qapp():
-    QQuickStyle.setStyle("Fusion")
     return QGuiApplication.instance() or QGuiApplication(sys.argv)
 
 
@@ -86,7 +85,7 @@ Item {
 
 
 def test_settings_font_family_combo_alignment(qapp):
-    """Verify fontFamilyCombo contentItem and delegate have leftPadding=12 and left/vcenter align."""
+    """Verify fontFamilyCombo contentItem and StyledComboBox delegate alignment & leftPadding."""
     engine, root = _load_view("apps/common_qml/SettingsControlsCard.qml")
     combo = root.findChild(object, "fontFamilyCombo")
     assert combo is not None
@@ -96,6 +95,13 @@ def test_settings_font_family_combo_alignment(qapp):
     assert ci.property("leftPadding") == 12, f"fontFamilyCombo contentItem leftPadding is {ci.property('leftPadding')}, expected 12"
     assert _eval_prop(engine, ci, "horizontalAlignment") == ALIGN_LEFT
     assert _eval_prop(engine, ci, "verticalAlignment") == ALIGN_VCENTER
+
+    del_comp = combo.property("delegate")
+    assert del_comp is not None, "fontFamilyCombo missing delegate"
+    del_src = open(os.path.abspath("apps/common_qml/StyledComboBox.qml"), encoding="utf-8").read()
+    assert "horizontalAlignment: Text.AlignLeft" in del_src
+    assert "verticalAlignment: Text.AlignVCenter" in del_src
+    assert "leftPadding: 12" in del_src
 
 
 def test_barcode_generator_inputs_and_combo_alignment(qapp):

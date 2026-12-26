@@ -4,7 +4,7 @@ Covers:
   - Chulabook API parsers (search exact-barcode match, detail mapping)
   - _fetch_chulabook two-step fetch (search -> detail) and failure paths
   - _fetch_json extra_headers (Origin/Referer) behavior
-  - fetch_remote_providers chain: chulabook is the LAST fallback
+  - fetch_remote_providers chain: chulabook is the 4th fallback (before Nain Book)
 """
 import json
 import urllib.error
@@ -97,6 +97,7 @@ def test_fetch_chulabook_network_error(monkeypatch):
         raise urllib.error.URLError("offline")
 
     monkeypatch.setattr(isbn_providers, "_fetch_json", boom)
+    monkeypatch.setattr(isbn_providers.time, "sleep", lambda s: None)
     assert _fetch_chulabook("9786169444541", timeout=5.0) is None
     assert len(calls) == 2  # one retry, then give up
 
@@ -113,6 +114,7 @@ def test_fetch_chulabook_retries_once_then_succeeds(monkeypatch):
         return DETAIL_FIXTURE
 
     monkeypatch.setattr(isbn_providers, "_fetch_json", flaky)
+    monkeypatch.setattr(isbn_providers.time, "sleep", lambda s: None)
     meta = _fetch_chulabook("9786169444541", timeout=5.0)
     assert meta is not None and meta["title"] == DETAIL_FIXTURE["name"]
     # first search attempt timed out -> exactly one retry of the search, then detail
@@ -165,10 +167,11 @@ def test_fetch_json_extra_headers(monkeypatch):
     assert "Origin" not in captured["headers"]
 
 
-def test_fetch_remote_providers_chulabook_last_fallback(monkeypatch):
+def test_fetch_remote_providers_chulabook_fourth_fallback(monkeypatch):
     meta = {"isbn": "9786169444541", "title": "C", "author": "A", "publisher": ""}
     monkeypatch.setattr(isbn_providers, "_fetch_primo", lambda isbn, timeout: None)
     monkeypatch.setattr(isbn_providers, "_fetch_seed", lambda isbn, timeout: None)
     monkeypatch.setattr(isbn_providers, "_fetch_openlibrary", lambda isbn, timeout: None)
     monkeypatch.setattr(isbn_providers, "_fetch_chulabook", lambda isbn, timeout: meta)
+    monkeypatch.setattr(isbn_providers, "_fetch_nain", lambda isbn, timeout: None)
     assert fetch_remote_providers("9786169444541", timeout=5.0) == meta

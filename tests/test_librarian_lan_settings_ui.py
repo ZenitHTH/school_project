@@ -133,14 +133,18 @@ def test_librarian_admin_adapter_lan_slots(tmp_path):
 
 def test_settings_view_standalone_hides_lan_card(qapp):
     engine = QQmlApplicationEngine()
-    engine.addImportPath(os.path.abspath("apps"))
-    engine.addImportPath(os.path.abspath("apps/common_qml"))
-    engine.load(os.path.abspath("apps/common_qml/SettingsView.qml"))
-    _flush(qapp)
-    root = engine.rootObjects()[0]
-    assert root.property("showLanServerCard") is False
-    lan_card = root.findChild(QObject, "lanServerCard")
-    assert lan_card is not None and lan_card.property("visible") is False
+    try:
+        engine.addImportPath(os.path.abspath("apps"))
+        engine.addImportPath(os.path.abspath("apps/common_qml"))
+        engine.load(os.path.abspath("apps/common_qml/SettingsView.qml"))
+        _flush(qapp)
+        root = engine.rootObjects()[0]
+        assert root.property("showLanServerCard") is False
+        lan_card = root.findChild(QObject, "lanServerCard")
+        assert lan_card is not None and lan_card.property("visible") is False
+    finally:
+        engine.deleteLater()
+        _flush(qapp)
 
 
 def test_librarian_qml_lan_settings_live_flow(qapp, tmp_path):

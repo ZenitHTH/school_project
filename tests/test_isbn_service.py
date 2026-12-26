@@ -6,7 +6,6 @@ import pytest
 
 from core.library.services.isbn_providers import (
     _clean_primo_field,
-    _collect_label_tokens,
     _collect_lexical_texts,
     _collect_multi_label_tokens,
     _collect_single_label_token,
@@ -303,18 +302,28 @@ def test_fetch_remote_providers_chain(monkeypatch):
     res_ol = fetch_remote_providers("9780132350884")
     assert res_ol["title"] == "OL Book"
 
-    # All miss (including Chulabook)
+    # All miss (including Chulabook and Nain Book — never hit live network)
     monkeypatch.setattr("core.library.services.isbn_providers._fetch_openlibrary", lambda isbn, timeout: None)
     monkeypatch.setattr("core.library.services.isbn_providers._fetch_chulabook", lambda isbn, timeout: None)
+    monkeypatch.setattr("core.library.services.isbn_providers._fetch_nain", lambda isbn, timeout: None)
     assert fetch_remote_providers("9780000000000") is None
 
-    # Provider 4: all standard providers miss, Chulabook hit (last fallback)
+    # Provider 4: standard providers miss, Chulabook hit
     monkeypatch.setattr(
         "core.library.services.isbn_providers._fetch_chulabook",
         lambda isbn, timeout: {"isbn": isbn, "title": "Chulabook Book", "author": "A4", "publisher": ""}
     )
     res_cb = fetch_remote_providers("9786169444541")
     assert res_cb["title"] == "Chulabook Book"
+
+    # Provider 5: first four miss, Nain Book hit (last fallback)
+    monkeypatch.setattr("core.library.services.isbn_providers._fetch_chulabook", lambda isbn, timeout: None)
+    monkeypatch.setattr(
+        "core.library.services.isbn_providers._fetch_nain",
+        lambda isbn, timeout: {"isbn": isbn, "title": "Nain Book", "author": "A5", "publisher": "P5"}
+    )
+    res_nain = fetch_remote_providers("9786161894856")
+    assert res_nain["title"] == "Nain Book"
 
 
 def test_provider_fetch_exceptions(monkeypatch):
@@ -507,37 +516,88 @@ def test_adapter_fetch_isbn_metadata_and_signals(tmp_path, monkeypatch):
     apply_migrations(conn)
     adapter = LibrarianAdminAdapter(conn)
 
-    started, completed = False, False
+    started, completed_payloads = False, []
 
     def on_started():
         nonlocal started
         started = True
 
     def on_completed(payload):
-        nonlocal completed
-        completed = True
+        completed_payloads.append(json.loads(payload))
 
     adapter.isbnLookupStarted.connect(on_started)
     adapter.isbnLookupCompleted.connect(on_completed)
 
-    monkeypatch.setattr(
-        "core.library.services.isbn_service.fetch_remote_providers",
-        lambda isbn, timeout: {"isbn": isbn, "title": "Adapter Book", "author": "Auth", "publisher": "Pub"},
-    )
-    raw_json = adapter.fetchIsbnMetadata("9786167706955")
-    payload = json.loads(raw_json)
-    assert payload["ok"] is True
-    assert started is True
-    assert completed is True
+    try:
+        monkeypatch.setattr(
+            "core.library.services.isbn_service.fetch_remote_providers",
+            lambda isbn, timeout: {"isbn": isbn, "title": "Adapter Book", "author": "Auth", "publisher": "Pub"},
+        )
+        raw_json = adapter.fetchIsbnMetadata("9786167706955")
+        payload = json.loads(raw_json)
+        assert payload["ok"] is True
+        assert started is True
+        assert len(completed_payloads) == 1
+        assert completed_payloads[0]["ok"] is True
+        assert completed_payloads[0]["data"]["title"] == "Adapter Book"
 
-    thai_json = adapter.fetchIsbnMetadata("ตึค-ภุภ")
-    thai_payload = json.loads(thai_json)
-    assert thai_payload["ok"] is False
-    assert thai_payload["error"] == "ลืมเปลี่ยนภาษา"
+        thai_json = adapter.fetchIsbnMetadata("ตึค-ภุภ")
+        thai_payload = json.loads(thai_json)
+        assert thai_payload["ok"] is False
+        assert thai_payload["error"] == "ลืมเปลี่ยนภาษา"
 
-    bad_json = adapter.fetchIsbnMetadata("invalid")
-    assert json.loads(bad_json)["ok"] is False
-    conn.close()
+        bad_json = adapter.fetchIsbnMetadata("invalid")
+        assert json.loads(bad_json)["ok"] is False
+    finally:
+        conn.close()
+
+
+def test_adapter_fetch_isbn_metadata_async_emits_signal_and_caches(tmp_path, monkeypatch):
+    import time
+    from PySide6.QtCore import QCoreApplication
+    from PySide6.QtGui import QGuiApplication
+    from data.db import get_connection
+    from data.migrate import apply_migrations
+    from apps.librarian_management_app.adapters.librarian_admin_adapter import LibrarianAdminAdapter
+
+    app = QGuiApplication.instance() or QGuiApplication([])
+    conn = get_connection(str(tmp_path / "lib_async.sqlite"))
+    try:
+        apply_migrations(conn)
+        adapter = LibrarianAdminAdapter(conn)
+
+        started = []
+        completed = []
+        adapter.isbnLookupStarted.connect(lambda: started.append(True))
+        adapter.isbnLookupCompleted.connect(lambda p: completed.append(json.loads(p)))
+
+        monkeypatch.setattr(
+            "core.library.services.isbn_service.fetch_remote_providers",
+            lambda isbn, timeout: {"isbn": isbn, "title": "Async Book", "author": "Async Auth", "publisher": "Pub"},
+        )
+
+        # Validation error path (Thai layout)
+        adapter.fetchIsbnMetadataAsync("ตึค-ภุภ")
+        assert len(completed) == 1 and completed[0]["ok"] is False and completed[0]["error"] == "ลืมเปลี่ยนภาษา"
+
+        # Remote async worker path
+        completed.clear()
+        started.clear()
+        adapter.fetchIsbnMetadataAsync("9786167706955")
+        deadline = time.monotonic() + 3.0
+        while not completed and time.monotonic() < deadline:
+            QCoreApplication.processEvents()
+            time.sleep(0.01)
+
+        assert started == [True]
+        assert len(completed) == 1
+        assert completed[0]["ok"] is True
+        assert completed[0]["data"]["title"] == "Async Book"
+        cached = conn.execute("SELECT title FROM isbn_cache WHERE isbn = '9786167706955'").fetchone()
+        assert cached is not None and cached[0] == "Async Book"
+    finally:
+        conn.close()
+        app.processEvents()
 
 
 def test_isbn_service_does_not_call_qt_process_events(monkeypatch):

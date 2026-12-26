@@ -40,13 +40,20 @@ def lib_ui(qapp, tmp_path):
     adapter = LibrarianAdminAdapter(conn)
 
     engine = QQmlApplicationEngine()
+    warnings = []
+    engine.warnings.connect(lambda ws: warnings.extend([w.toString() for w in ws]))
     engine.rootContext().setContextProperty("librarianAdmin", adapter)
+    engine.addImportPath(os.path.abspath("apps/common_qml"))
     engine.addImportPath(os.path.abspath("apps"))
     engine.load("apps/librarian_management_app/qml/Main.qml")
     window = engine.rootObjects()[0]
 
     yield {"app": qapp, "engine": engine, "window": window, "adapter": adapter, "conn": conn}
+    ref_errors = [w for w in warnings if "ReferenceError" in w or "TypeError" in w]
+    engine.deleteLater()
+    process_events(qapp)
     conn.close()
+    assert not ref_errors, f"Unexpected QML errors: {ref_errors}"
 
 
 @pytest.fixture

@@ -1,146 +1,154 @@
+---
+owners:
+  - apps/common_qml/
+  - core/shared/settings_service.py
+  - core/shared/settings_adapter_mixin.py
+tests:
+  - tests/test_qml_loads.py
+  - tests/test_ui_settings_view.py
+  - tests/test_ui_system_logs.py
+  - tests/test_ui_db_transfer.py
+  - tests/test_ui_text_and_dropdown_alignment.py
+  - tests/test_ui_responsive_delegates.py
+  - tests/test_placeholder_and_settings_persistence.py
+  - tests/test_adversarial_settings_and_placeholders.py
+  - tests/test_bundled_fonts.py
+last_synced: b260b0c
+---
+
 # Common QML Components Library (`apps/common_qml/`)
 
-The `apps/common_qml/` folder contains shared, production-tested QML components reusable across Student Management, Librarian Management, and Booth Kiosk apps.
+The `apps/common_qml/` module (`qmldir`, 20 entries + `Theme.js` + `Typography.js`) provides shared UI components reused across [[wiki/apps/student-management-app|Student Management]], [[wiki/apps/librarian-management-app|Librarian Management]], and [[wiki/apps/booth-app|Self-Service Booth]].
 
 ---
 
 ## 1. Components Reference
 
 ### 1.1 `StyledSearchField.qml`
-- Standardized text input with crisp white background, `#cbd5e1` border, blue focus ring, dark text `#0f172a`, and placeholder text.
-- Replaces unstyled native `TextField` controls that render invisibly on certain Linux desktop themes or dark modes.
-- Sizing invariants: `implicitWidth: Math.max(180, Math.round(contentWidth + leftPadding + rightPadding + 20))`, `implicitHeight: Math.max(38, Math.round(((font.pixelSize > 0 ? font.pixelSize : 14)) * 2.2))`, with 12px padding and vertical centering (`TextInput.AlignVCenter`). Guaranteed not to collapse under extreme UI downscaling (maintains `implicitWidth >= 120`, `implicitHeight >= 36`).
+- Standardized search input with white background, `#cbd5e1` border, blue focus ring, dark text `#0f172a`, and placeholder text.
+- Replaces native `TextField` controls that render poorly on Linux desktop themes or system dark modes.
+- Sizing invariants: `implicitWidth: Math.max(180, Math.round(contentWidth + leftPadding + rightPadding + 20))`, `implicitHeight: Math.max(38, Math.round(((font.pixelSize > 0 ? font.pixelSize : 14)) * 2.2))`, 12px horizontal padding, `TextInput.AlignVCenter`.
 - **Signals**: `onAccepted`.
 
-### 1.2 `PaginationBar.qml`
-- Reusable pagination toolbar supporting first, previous, numbered pages, next, last, and summary info text (`หน้า X จาก Y (N รายการ)`).
-- **Properties**:
-  - `currentPage: int`
-  - `totalPages: int`
-  - `totalCount: int`
-  - `countUnit: string` (e.g. `"รายการ"`, `"เล่ม"`)
+### 1.2 `StyledTextInput.qml`
+- Standardized text input with white background, `#cbd5e1` border, blue focus ring (`#2563eb`), dark text `#0f172a`, and WCAG AA placeholder text `#64748b`.
+- Sizing invariants: `implicitWidth >= 120`, `implicitHeight: Math.max(38, Math.round(((font.pixelSize > 0 ? font.pixelSize : 14)) * 2.2))`, `leftPadding: 12`, `rightPadding: 12`, `verticalAlignment: TextInput.AlignVCenter`, and `background.implicitHeight: control.implicitHeight`.
+- Enables mouse selection (`selectByMouse: true`, `selectionColor: "#bfdbfe"`, `selectedTextColor: "#0f172a"`).
+
+### 1.3 `StyledButton.qml` & `StyledComboBox.qml`
+- **`StyledButton.qml`**: Shared `Button` root with `enum Variant { Primary, Neutral, Danger, Ghost }`, all styled from `Theme.js`. Supports dynamic variants and custom `background`/`contentItem` overrides when needed.
+- **`StyledComboBox.qml`**: Shared `ComboBox` enforcing left-aligned, vertically centered text (12px left padding) on both `contentItem` and dropdown `ItemDelegate`.
+  - Its overridden `popup` declares its own `contentItem: ListView` (`clip: true`, `model: control.delegateModel`, `ScrollBar.vertical: ScrollBar {}`, popup height capped at `240px`). Without that `ListView`, Qt Quick Controls 2 renders an empty `0px` popup.
+  - Its `delegate` declares `required property var model` + `required property int index` with `text: model[control.textRole]`.
+  - The delegate's `contentItem` Text binds `text: comboRow.text` (via delegate `id`) rather than bare `text: text`, which would stay blank in QML.
+  - Regression-tested by `tests/test_ui_librarian.py::test_category_dropdown_renders_options`.
+
+### 1.4 `StyledDialog.qml`
+- Shared `Dialog` root providing a rounded white card with hairline border (`Theme.js`), bold 16px header bound to `title`, and themed OK/Cancel footer (`StyledButton` Primary/Neutral).
+- Footer auto-hides when `standardButtons` omits Ok/Cancel (e.g. `Dialog.Close`, `Dialog.NoButton`).
+- Defaults: `modal: true`, `closePolicy: Popup.CloseOnEscape`, `anchors.centerIn: parent`, `padding: 16`.
+- Used by all in-app popups (native OS `FileDialog` is excluded).
+
+### 1.5 `PaginationBar.qml`
+- Reusable pagination toolbar supporting first, previous, numbered pages, next, last, and summary text (`หน้า X จาก Y (N รายการ)`).
+- **Properties**: `currentPage: int`, `totalPages: int`, `totalCount: int`, `countUnit: string`.
 - **Signals**: `pageRequested(int page)`.
 
-### 1.3 `ActionFeedbackBanner.qml`
-- Toast/notification banner providing visual confirmation of database actions.
-- Automatically handles success (green background `#ecfdf5`) and error (red background `#fef2f2`) states.
+### 1.6 `ActionFeedbackBanner.qml`
+- Notification banner showing success (green) and error (red) feedback states.
 - **Properties**: `text`, `isError`, `duration`.
 
-### 1.4 `AuditLogView.qml`
-- Standardized tabbed log viewer switching between the database activity log and in-app system/crash diagnostics (`activeTab`: `0` = Audit, `1` = System Logs).
-- Tab 0 (`tabAuditLogs`): displays activity log rows (`logged_at`, `action`, `detail`) in `logList` / `logModel` with dynamic delegate height and `Typography.applyToItem(this)`.
-- Tab 1 (`tabSystemLogs`): embeds `SystemLogPanel` (`systemLogPanel`) and triggers `systemLogPanel.refresh()` whenever `activeTab === 1`.
+### 1.7 `FirstLaunchDialog.qml`
+- `StyledDialog`-based setup wizard shown when an app database is empty and setup has not been completed.
+- Offers importing an existing `.xlsx`/`.sqlite` file or initializing a blank standard-schema database.
+- **ObjectNames**: `firstLaunchDialog`, `firstLaunchStatusText`, `firstLaunchImportBtn`, `firstLaunchBlankBtn`.
+
+### 1.8 `AuditLogView.qml`
+- Tabbed log viewer switching between database activity history (`activeTab: 0`) and in-app system/crash diagnostics (`activeTab: 1`).
+- Tab 0 (`tabAuditLogs`): renders `logged_at`, `action`, and `detail` in `logList` / `logModel` with dynamic delegate height and `Typography.applyToItem(this)`.
+- Tab 1 (`tabSystemLogs`): embeds `SystemLogPanel` and triggers `systemLogPanel.refresh()` when selected.
 - **Properties**: `title`, `logList`, `logModel`, `activeTab`.
 - **ObjectNames**: `tabAuditLogs`, `tabSystemLogs`, `logList`, `logModel`, `systemLogPanel`.
 
-### 1.4a `SystemLogPanel.qml`
-- Shared diagnostic log panel (registered in `apps/common_qml/qmldir`) for inspecting per-app `app.log` entries and `crash.log` excerpts via the active adapter (`librarianAdmin`, `studentAdmin`, or `boothAdapter`).
+### 1.9 `SystemLogPanel.qml`
+- Shared diagnostic viewer for inspecting per-app `app.log` entries and `crash.log` excerpts via the active adapter (`librarianAdmin`, `studentAdmin`, or `boothAdapter`), powered by [[wiki/architecture/logging-and-diagnostics|Logging & Diagnostics]].
 - Calls `adapter.getSystemLogs(250, chkErrorsOnly.checked)` on refresh and `adapter.openLogFolder()` from `btnOpenLogFolder`.
-- Features:
-  - Active log path summary (`systemLogPathText`), Error/Crash-only filter (`chkErrorsOnly`), manual refresh (`btnRefreshSystemLogs`), OS log-folder button (`btnOpenLogFolder`), and feedback banner (`systemLogFeedbackBanner`).
-  - Conditional `crash.log` alert banner (`crashAlertBanner` / `crashExcerptText`, visible when `crashExcerpt !== ""`) surfacing the latest fatal/native crash trace.
-  - Dynamic-height `systemLogList` (`systemLogModel`) with color-coded severity badges (`severityBadge` for `ERROR`/`CRITICAL`, `WARNING`/`WARN`, `INFO`/`DEBUG`), logger tags, wrapping messages, and `Typography.applyToItem(this)`.
-- **Properties**: `logDirPath`, `appLogPath`, `crashExcerpt`, `statusMessage`, `statusIsError`, `systemLogList`, `systemLogModel`, `chkErrorsOnly`.
+- Displays path summary (`systemLogPathText`), Error/Crash filter (`chkErrorsOnly`), conditional crash alert banner (`crashAlertBanner` / `crashExcerptText`), severity badges (`severityBadge`), and feedback banner (`systemLogFeedbackBanner`).
 - **Functions**: `refresh()`, `openFolder()`.
-- **ObjectNames**: `systemLogPathText`, `chkErrorsOnly`, `btnRefreshSystemLogs`, `btnOpenLogFolder`, `systemLogFeedbackBanner`, `crashAlertBanner`, `crashExcerptText`, `systemLogList`, `systemLogModel`, `severityBadge`.
 
-### 1.5 `FirstLaunchDialog.qml`
-- First-time wizard dialog greeting the user when database is empty.
-- Provides choice between selecting an Excel roster file for initial import or creating a blank standard schema database.
-- **ObjectNames**: `firstLaunchDialog`, `firstLaunchStatusText`, `firstLaunchImportBtn`, `firstLaunchBlankBtn`.
-
-### 1.6 `SettingsView.qml`
-- Visual display settings view allowing runtime customization of typography and interface proportions.
-- Features:
-  - Font family selector with system font presets (System Default, Noto Sans, Sarabun, TH Sarabun New, Segoe UI, Sukhumvit Set, Tahoma) and dynamic font lookup.
-  - Font size adjustment slider and steppers constrained between 10px and 24px (default 14px).
-  - UI scaling slider constrained between 50% (0.5x) and 150% (1.5x) with preset quick buttons (75%, 100%, 125%, 150%).
-  - Live interactive preview card displaying typography hierarchy in real time; modularized across `SettingsHeader.qml`, `SettingsControlsCard.qml`, `SettingsPreviewCard.qml`, and `SettingsFooter.qml`.
-  - Global application typography propagation across all views via `Typography.js` and Qt application font sync (`setAppFont`).
-  - Auto-loads persisted settings and log diagnostics metadata on `Component.onCompleted` from active adapter (`loadSettings`, `getLogInfo`).
-  - Manual persistence via "💾 บันทึกการตั้งค่า (Save Settings)" button (`btnSaveSettings`) invoking `saveSettings`.
-  - Reset to factory defaults button (`btnResetSettings`) persisting defaults via `resetSettings`.
-  - Conditional **Diagnostics card** (`settingsDiagnosticsCard`, visible when the active adapter exposes `openLogFolder`) displaying the active log directory (`settingsLogPathText`), an "เปิดโฟลเดอร์ Log" trigger (`btnSettingsOpenLogFolder`), and status feedback (`settingsDiagnosticsStatusText`).
-- **Properties**: `currentFontFamily`, `activeFontFamily`, `currentFontSize`, `currentUiScale`, `targetWindow`, `showLanServerCard` (default `false`; set `true` in Librarian Management App to reveal `SettingsLanServerCard`), `showLanClientCard` (default `false`; set `true` in Self-Service Booth App to reveal `SettingsLanClientCard`), `showBookTransferCard` (default `false`), `hasLogDiagnostics`, `diagnosticsLogDir`, `diagnosticsStatus`, `diagnosticsStatusError`.
+### 1.10 `SettingsView.qml`
+- Runtime visual typography and diagnostics screen, composed from `SettingsHeader.qml`, `SettingsControlsCard.qml`, `SettingsPreviewCard.qml`, and `SettingsFooter.qml`.
+- **Settings persistence**: Backed by `SettingsService` (`core/shared/settings_service.py`), which persists JSON (`font_family`, `font_size`, `ui_scale`) to **`~/.school_project/settings.json`** (`DEFAULT_STORAGE_PATH`). Accessed via `SettingsAdapterMixin` slots `loadSettings()`, `saveSettings()`, `resetSettings()`, and `setAppFont()`.
+- **Diagnostics card** (`settingsDiagnosticsCard`): Visible when the active adapter exposes `openLogFolder`; calls `getLogInfo()` and `openLogFolder()`.
+- **Optional embedded cards**:
+  - `showLanServerCard` (default `false`): reveals `SettingsLanServerCard.qml` (`lanServerCard`).
+  - `showLanClientCard` (default `false`): reveals `SettingsLanClientCard.qml` (`lanClientCard`; enabled in Booth).
+  - `showBookTransferCard` (default `false`): reveals `DatabaseTransferCard.qml` (`bookTransferCard`).
+- **Properties**: `currentFontFamily`, `activeFontFamily`, `currentFontSize` (10–24px, default 14), `currentUiScale` (0.5–1.5, default 1.0), `targetWindow`, `hasLogDiagnostics`, `diagnosticsLogDir`, `diagnosticsStatus`, `diagnosticsStatusError`.
 - **Signals**: `settingsChanged()`, `resetRequested()`, `lanConnectionUpdated(var status)`, `bookTransferExportRequested(string path, string fmt)`, `bookTransferPreviewRequested(string path, string mode)`, `bookTransferImportRequested(string path, string mode)`.
-- **Functions**: `loadPersistedSettings()`, `saveSettings()`, `resetToDefaults()`, `applySettingsToWindow()`, `refreshLanServerInfo()`, `refreshLanClientInfo()`, `loadLogDiagnostics()`, `openSettingsLogFolder()`.
-- **ObjectNames**: `settingsView` (`settingsRoot`), `fontFamilyCombo`, `fontSizeSlider`, `btnFontSizeMinus`, `btnFontSizePlus`, `scaleSlider`, `btnResetSettings`, `btnSaveSettings`, `saveStatusText`, `previewCard`, `lanServerCard`, `lanClientCard`, `bookTransferCard`, `settingsDiagnosticsCard`, `settingsLogPathText`, `btnSettingsOpenLogFolder`, `settingsDiagnosticsStatusText`.
+- **Adapter resolution**: `getActiveAdapter()` checks `librarianAdmin`, then `studentAdmin`, then `boothAdapter`.
 
-### 1.6a `SettingsLanServerCard.qml`
-- Shared card component embedded at the bottom of `SettingsView.qml` (visible only when `showLanServerCard: true`) for inspecting and live-configuring the Librarian embedded LAN server (`BoothLanServer` + `LanDiscoveryResponder`).
-- Displays live status pill (`lanStatusBadge` / `lanStatusBadgeText`: `"● กำลังทำงาน (Online)"`, `"○ ปิดใช้งาน (Disabled)"`, or `"✕ ไม่สามารถเริ่มเซิร์ฟเวอร์ (Error)"`), Server LAN IP (`lanIpValueText`), Discovery UDP Port, Endpoint URL (`lanEndpointValueText`), error banner (`lanErrorBanner`), enable toggle (`lanEnabledCheck`), editable inputs (`lanPortInput`, `lanDiscoveryPortInput`, `lanTokenInput`), reset defaults (`btnResetLanDefaults`), and live save/apply (`btnSaveLanConfig`, `lanSaveStatusText`).
-- Calls `librarianAdmin.getLanConfig()` on load/refresh (`btnRefreshLanStatus`) and `librarianAdmin.saveAndApplyLanConfig(enabled, port, discoveryPort, token)` on save.
+### 1.11 `SettingsLanServerCard.qml`
+- Embedded card for inspecting and live-configuring the Librarian embedded LAN server ([[wiki/architecture/lan-protocol|LAN Protocol]]).
+- Calls `librarianAdmin.getLanConfig()` on load/refresh and `librarianAdmin.saveAndApplyLanConfig(enabled, port, discoveryPort, token)` on save.
+- Displays status pill (`lanStatusBadge`), LAN IP, discovery UDP port, endpoint URL, error banner, enable checkbox, port/discovery/token inputs, reset defaults, and apply button.
 
-### 1.6b `SettingsLanClientCard.qml`
-- Shared card component embedded at the bottom of `SettingsView.qml` (visible only when `showLanClientCard: true`, e.g., in `apps/booth_app/qml/Main.qml`) for inspecting, discovering, and switching the Booth App's target Librarian LAN server.
-- Displays connection status badge (`lanClientStatusBadge` / `lanClientStatusBadgeText`), current mode & endpoint (`lanClientInfoBox`, `lanClientEndpointText`), error banner (`lanClientErrorBanner`), UDP auto-discovery trigger (`btnDiscoverClientServer`, `lanDiscoverFeedbackText`), editable inputs (`lanClientHostInput`, `lanClientPortInput`, `lanClientTokenInput`), reset button (`btnResetClientLan`), and live connect/switch action (`btnConnectSwitchServer`, `lanClientSaveStatusText`).
-- Calls `boothAdapter.getConnectionStatus()` on load/refresh (`btnRefreshClientStatus`), `boothAdapter.discoverServer()` for UDP auto-discovery, and `boothAdapter.configureConnection(host, port, token)` on connect/switch, emitting `connectionUpdated(status)` (forwarded by `SettingsView.lanConnectionUpdated`).
+### 1.12 `SettingsLanClientCard.qml`
+- Embedded card in Booth `SettingsView` for inspecting, UDP-discovering, and switching the target Librarian server.
+- Calls `boothAdapter.getConnectionStatus()`, `boothAdapter.discoverServer()`, and `boothAdapter.configureConnection(host, port, token)`; emits `connectionUpdated(status)`.
 
-### 1.7 `Typography.js`
-- Shared `.pragma library` script that maintains baseline font sizes and original font families across QML UI component trees.
-- Recursively traverses QML node hierarchies to apply user-selected font families and scaling factors dynamically without requiring restart.
-- Caches `currentConfig` across the library module to support immediate delegate lifecycle hooks.
-- Automatically normalizes baseline font sizes (`extractBaselineSize`) and control heights (`recordBaseHeight`) by dividing current active scale factors, preventing double-scaling during lazy ListView delegate initialization.
-- Preserves explicit monospace formatting for code/raw identifiers.
+### 1.13 `DatabaseTransferCard.qml`
+- Reusable export/preview/import card (`objectName: "databaseTransferCard"`), mounted by `BookTransferSettingsView.qml` in Librarian (and optionally in `SettingsView` when `showBookTransferCard: true`).
+- Pure signal-based UI — emits `exportRequested(string path, string fmt)`, `previewRequested(string path, string mode)`, and `importRequested(string path, string mode)` without calling adapters directly.
+- Supports formats `sqlite` (`.sqlite`) and `xlsx` (`.xlsx`) via `transferFormatCombo`, and import modes `merge` / `replace` via `transferModeCombo` (changing mode calls `clearPreview()` and disables `btnApplyImportDb` until preview succeeds).
+- **Save-dialog `defaultSuffix` handling (`b260b0c`)**:
+  - `exportFileDialog` sets `defaultSuffix: root.selectedFormat === "xlsx" ? "xlsx" : "sqlite"` so OS Save dialogs auto-append the extension when omitted by the user.
+  - `acceptExportPath(fileUrlOrPath)` performs a JS fallback check (`cleanBase.indexOf(".") < 0`) appending `.xlsx` or `.sqlite` before emitting `exportRequested`.
+  - Both `LibrarianAdminAdapter` and `StudentAdminAdapter` mirror this defensively in `_validate_output_path()` by appending `allowed_exts[0]` when no extension is present.
+- **Result helpers**: `setPreviewResult(res)` (renders category/book/copy diff counts, respects `can_apply === false` replace blockers), `setExportResult(res)`, `setImportResult(res)`.
+- **Key ObjectNames**: `transferFormatCombo`, `btnExportDb`, `transferModeCombo`, `btnPreviewImportDb`, `btnApplyImportDb`, `diffSummaryText`, `statusBanner`.
+
+### 1.14 `Theme.js`
+- `.pragma library` single theme-token source (surfaces, borders, text, accent, success, error).
+- Shared components reference `Theme.*`; individual app views may still contain local hex literals.
+
+### 1.15 `Typography.js`
+- `.pragma library` tree walker applying `font.family`, scaled `font.pixelSize`, and placeholder defaults dynamically without restart.
+- `recordBaseHeight()` skips controls smaller than `24px` to avoid squashing template-sized controls (e.g. plain `CheckBox`, `Slider`) whose initial pre-layout height is transient.
+- `extractBaselineSize()` divides out the current scale factor to keep repeated passes idempotent.
 - **Functions**: `recordDefaults(obj)`, `applyToNode(obj, config)`, `applyToTree(root, config, skipNode)`, `applyToItem(item)`, `scale(basePx)`.
+- **Responsive ListView Delegate Pattern**: Bind delegate text sizes to `(window.fontScale || 1.0)`, compute `implicitHeight: Math.max(minH, Math.round(content.implicitHeight + pad))` with `height: implicitHeight`, and call `Component.onCompleted: Typography.applyToItem(this)`.
 
-### 1.11 `Theme.js`
-- Shared `.pragma library` script acting as the single theme-token source for all shared components — the QML equivalent of a `global.css` stylesheet.
-- All color values in `common_qml/` components reference tokens from this file (e.g. `Theme.textPrimary`, `Theme.accentPrimary`); **edit a token here to retheme every shared component at once**.
-- Token groups: surfaces (`surfaceWhite`, `surfaceSubtle`, `surfaceHover`), borders (`borderSubtle`, `borderDefault`, `borderLightBlue`), text (`textPrimary`, `textStrong`, `textSecondary`, `textMuted`, `textFaint`), accent (`accentPrimary`, `accentHover`, `accentMid`, `accentDeep`, `accentSurface`), success (`successBackground`, `successBorder`, `successText`, `successDot`, `successBright`), error (`errorBackground`, `errorBorder`, `errorText`, `errorDot`, `errorBright`).
-- Current values are the app's existing slate/Tailwind-derived palette — changing a value is a deliberate design decision, not a refactor.
-- Usage: `import "Theme.js" as Theme` (same-directory, or relative path from other directories, same as `Typography.js`).
-- Scope: shared components only; app view files (`apps/*/qml/`) may still hold local hex values pending a future sweep to `Theme.js` tokens.
-
-### 1.12 `StyledButton.qml` & `StyledComboBox.qml`
-- `StyledButton`: shared `Button` root with `enum Variant { Primary, Neutral, Danger, Ghost }` (filled accent, white+slate-border, filled error-red, borderless). All colors come from `Theme.js`; dynamic variants are allowed (e.g. `variant: mode === 0 ? StyledButton.Primary : StyledButton.Neutral`).
-- `StyledComboBox`: shared `ComboBox` root with the AGENTS Rule-7 alignment (left-align / VCenter, 12px padding) baked into `contentItem` and the dropdown `ItemDelegate`, so ad-hoc alignment styling in views is no longer required. `model`/`textRole`/`displayedText` pass through as real ComboBox properties.
-  - The dropdown `popup` override **must** declare its own `contentItem: ListView { clip: true; implicitHeight: contentHeight; model: control.delegateModel; currentIndex: control.highlightedIndex; highlightMoveDuration: 0; T.ScrollBar.vertical: ScrollBar {} }` — in Qt Quick Controls 2 the options list is part of the *style's* popup; overriding `popup` without a ListView drops the option rows entirely (popup opens as an empty 0px box). Popup sizing: `implicitHeight: Math.min(implicitContentHeight + padding * 2, 240)` (240px cap with scroll).
-  - The `delegate` **must** declare `required property var model` + `required property int index` and bind `text: model[control.textRole]` — the ComboBox machinery injects row data into the delegate's declared `model` property; without the declaration (and the `text` binding) rows render with empty text. Works for object models (`textRole` picks the role) and plain string models (rows arrive wrapped as objects).
-  - The delegate's `contentItem` Text must reference the delegate **through its id** (`id: comboRow` … `text: comboRow.text`, mirroring Qt's Basic style `text: control.text`). A bare `text: text` inside `contentItem` does **not** resolve to the delegate's `text` property — it stays empty while the delegate itself holds the correct value (no binding-loop error is emitted). This is why the regression test asserts the contentItem's `text`, not only the delegate's.
-  - Both contracts regression-tested in `tests/test_ui_librarian.py::test_category_dropdown_renders_options`. Test gotcha: dynamically created delegates are not reachable via `window.findChildren(...)` (QML scene-graph parents ≠ QObject child tree) — fetch row items via `QQmlExpression(ctx, listView, "itemAt(x, y)")`.
-- All app views and dialogs use these (plus `StyledTextInput`/`StyledSearchField`); raw `Button`/`TextField`/`ComboBox` with custom backgrounds no longer appear in `apps/*/qml/`. Non-standard styling (e.g. orange/purple status chips, red-border validation states, gradient backgrounds) is preserved by passing a custom `background`/`contentItem` through on the styled component.
-
-### 1.13 `StyledDialog.qml`
-- Shared `Dialog` root providing the global popup/window style: white rounded background + hairline border (Theme tokens), bold 16px `Theme.textPrimary` header bound to `title` (collapses when title is empty), themed OK/Cancel footer (`StyledButton` Primary/Neutral) wired to `accepted()`/`rejected()`.
-- Footer auto-hides when `standardButtons` has no Ok/Cancel bits (e.g. `Dialog.Close`, `Dialog.NoButton`); dialogs that need custom footer buttons use `standardButtons: Dialog.NoButton` and keep their own in-content footer RowLayout.
-- Defaults provided: `modal: true`, `closePolicy: Popup.CloseOnEscape`, `anchors.centerIn: parent`, `padding: 16`.
-- All app popups (13 dialogs across the four action-dialog files, plus `FirstLaunchDialog`) use `StyledDialog`; raw `Dialog {` no longer appears in `apps/*/qml/`. `FileDialog` (OS-native) is intentionally excluded.
-
-### 1.8 `StyledTextInput.qml`
-- Standardized text input field with white background, `#cbd5e1` border, blue focus ring (`#2563eb`), dark text `#0f172a`, and WCAG AA placeholder text `#64748b`.
-- Sizing invariants: `implicitWidth: Math.max(120, Math.round(contentWidth + leftPadding + rightPadding + 20))`, `implicitHeight: Math.max(38, Math.round(((font.pixelSize > 0 ? font.pixelSize : 14)) * 2.2))`, `leftPadding: 12`, `rightPadding: 12`, `verticalAlignment: TextInput.AlignVCenter`, and `background.implicitHeight: control.implicitHeight`.
-- Provides mouse selection (`selectByMouse: true`, `selectionColor: "#bfdbfe"`, `selectedTextColor: "#0f172a"`).
-
-### 1.9 `BundledFonts.qml` & Built-in Font Assets (`apps/common_qml/fonts/`)
-- Declares QML `FontLoader` instances for bundled fonts shipped with the application binaries:
-  - `NotoSansThai-Regular.ttf` & `NotoSansThai-Bold.ttf`
-  - `THSarabunNew.ttf` & `THSarabunNew-Bold.ttf`
-  - `THSarabun.ttf` & `THSarabun-Bold.ttf`
-  - `Tahoma.ttf` & `Tahoma-Bold.ttf`
-  - `SukhumvitSet.ttc`
-- Registered at application startup via `core.shared.mock_qt.register_bundled_fonts()` using `QFontDatabase.addApplicationFont` with automatic `QFont.insertSubstitution` aliases for `"Noto Sans"` and `"Sarabun"`.
-- Shipped out-of-the-box across all platforms without requiring host operating system font installations.
-
-### 1.10 Responsive Table Delegate Typography Pattern
-Because Qt Quick instantiates `ListView` delegates lazily when models are populated asynchronously (`model.append(...)`), table rows will bypass initial tree walkers unless dual-layer scaling is applied:
-1. **Reactive Property Binding**: Root `ApplicationWindow` exposes `fontScale` and `appFontFamily`. Delegates bind font sizes directly to `Math.max(min, Math.round(base * (window.fontScale || 1.0)))`.
-2. **Lifecycle Hook**: Delegates invoke `Component.onCompleted: Typography.applyToItem(this)` to ensure custom families and height scales are applied instantly on creation.
-3. **Dynamic Row & Header Heights**: Tables must calculate `implicitHeight: Math.max(minH, Math.round(rowContent.implicitHeight + pad))` and `height: implicitHeight` rather than hardcoded pixel dimensions.
+### 1.16 Font Assets (`apps/common_qml/fonts/`) & `BundledFonts.qml`
+- Bundled fonts shipped in `apps/common_qml/fonts/`: `NotoSansThai-Regular.ttf`, `NotoSansThai-Bold.ttf`, `THSarabunNew.ttf`, `THSarabunNew-Bold.ttf`, `THSarabun.ttf`, `THSarabun-Bold.ttf`, `Tahoma.ttf`, `Tahoma-Bold.ttf`, `SukhumvitSet.ttc`.
+- Registered at startup in Python via `core.shared.mock_qt.register_startup_fonts()`.
 
 ---
 
 ## 2. QML Engine Integration
-All application entry points (`apps/*/main.py`) configure the import path for `apps/common_qml` both in development and PyInstaller frozen modes:
+All three `apps/*/main.py` entrypoints add both `common_qml` and its parent directory to the QML import path (using `sys._MEIPASS` in frozen PyInstaller builds):
 
 ```python
-common_qml_dir = os.path.join(sys._MEIPASS, "apps", "common_qml") \
-    if getattr(sys, "frozen", False) else os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "common_qml"))
 engine.addImportPath(common_qml_dir)
 engine.addImportPath(os.path.dirname(common_qml_dir))
 ```
 
-And in QML files:
-```qml
-import "../../common_qml"
-```
+In QML: `import "../../common_qml"` (or `"../../../common_qml"` from nested `views/` / `dialogs/`).
+
+---
+
+## Known Caveats / Code Drift
+- **`BundledFonts.qml` is unused/superseded**: Still registered in `apps/common_qml/qmldir`, but referenced by zero QML files; font loading is performed in Python by `register_startup_fonts()` in `core/shared/mock_qt.py`.
+- **`SettingsView.qml` unused optional flags in Librarian**: `SettingsView` still exposes `showLanServerCard` and `showBookTransferCard`, though Librarian sets both to `false` and renders dedicated views (`LanServerSettingsView`, `BookTransferSettingsView`) instead.
+- **`SettingsService` global storage path**: `~/.school_project/settings.json` is shared across all three apps on the same OS user account rather than separated per app.
+- **`Theme.js` coverage**: App-level views under `apps/*/qml/` still mix local hex colors with `Theme.*` tokens.
+
+## Related Pages
+- [[wiki/index|Wiki Index]]
+- [[wiki/apps/student-management-app|Student Management App]]
+- [[wiki/apps/librarian-management-app|Librarian Management App]]
+- [[wiki/apps/booth-app|Self-Service Booth App]]
+- [[wiki/architecture/logging-and-diagnostics|Logging & Diagnostics]]
+- [[wiki/architecture/lan-protocol|LAN Protocol]]
+- [[wiki/architecture/result-type|Result Type & Crash Guards]]
+- [[wiki/glossary|Domain Glossary]]

@@ -20,11 +20,11 @@ def conn():
     )
     c.execute(
         "INSERT INTO enrollments (id, student_id, academic_year, semester, grade_level, room) "
-        "VALUES (1, 54321, 2567, 1, 'ม.1', 2)"
+        "VALUES (1, 54321, 2024, 1, 'ม.1', 2)"
     )
     c.execute(
         "INSERT INTO enrollments (id, student_id, academic_year, semester, grade_level, room) "
-        "VALUES (2, 94321, 2567, 1, 'ม.1', 3)"
+        "VALUES (2, 94321, 2024, 1, 'ม.1', 3)"
     )
     c.commit()
     yield c
@@ -77,7 +77,7 @@ def test_search_students_ignores_past_enrollment_and_escapes_quotes(conn):
     )
     conn.execute(
         "INSERT INTO enrollments (student_id, academic_year, semester, grade_level, room) "
-        "VALUES (4001, 2566, 1, 'ม.1', 1), (4001, 2567, 1, 'ม.2', 2)"
+        "VALUES (4001, 2023, 1, 'ม.1', 1), (4001, 2024, 1, 'ม.2', 2)"
     )
     conn.commit()
 
@@ -92,14 +92,20 @@ def test_search_students_ignores_past_enrollment_and_escapes_quotes(conn):
     assert rows[0]["grade_level"] == "ม.2"
 
 
-def test_search_and_count_share_clause_builder_and_match_counts(conn):
+def test_search_and_count_match_counts(conn):
     from data.repositories import student_repo
 
-    assert hasattr(student_repo, "_build_student_search_clauses")
     for q in ["", "4321", "สม", "เข็ม"]:
         rows = student_repo.search_students(conn, query=q, grade_level="ม.1")
         total = student_repo.count_students(conn, query=q, grade_level="ม.1")
         assert len(rows) == total
+
+    svc = StudentService(conn)
+    for q in ["", "4321", "สม", "เข็ม", "ม.1/2", "1/3"]:
+        s_res = svc.search(q)
+        c_res = svc.count(q)
+        assert s_res.ok and c_res.ok
+        assert len(s_res.data) == c_res.data
 
 
 def test_book_search_short_query_fallback(conn):

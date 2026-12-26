@@ -67,10 +67,10 @@ def ui(qapp, tmp_path):
     )
     conn.commit()
 
-    # Add enrollment for 1001
+    # Add enrollment for 1001 (Common Era per schema invariant)
     conn.execute(
         "INSERT INTO enrollments (student_id, academic_year, semester, grade_level, room) "
-        "VALUES (1001, 2567, 1, 'ม.3', 2)"
+        "VALUES (1001, 2024, 1, 'ม.3', 2)"
     )
     conn.commit()
 
@@ -219,11 +219,12 @@ def test_search_result_has_no_none_values(ui):
 # ---------------------------------------------------------------------------
 
 def test_navigate_to_detail_screen(ui):
-    """Setting stack to index 1 switches to the detail/edit screen."""
+    """Setting stack to index 1 displays detail view."""
     stack = find(ui["window"], "mainStack")
     stack.setProperty("currentIndex", 1)
     process(ui["app"])
     assert stack.property("currentIndex") == 1
+    assert find(ui["window"], "directIdInput").isVisible() is True
 
 
 def test_navigate_to_promote_screen(ui):
@@ -231,6 +232,7 @@ def test_navigate_to_promote_screen(ui):
     stack.setProperty("currentIndex", 2)
     process(ui["app"])
     assert stack.property("currentIndex") == 2
+    assert find(ui["window"], "btnPromote").isVisible() is True
 
 
 def test_navigate_to_export_screen(ui):
@@ -238,6 +240,7 @@ def test_navigate_to_export_screen(ui):
     stack.setProperty("currentIndex", 3)
     process(ui["app"])
     assert stack.property("currentIndex") == 3
+    assert find(ui["window"], "btnExportSnapshot").isVisible() is True
 
 
 def test_navigate_to_log_screen(ui):
@@ -245,6 +248,7 @@ def test_navigate_to_log_screen(ui):
     stack.setProperty("currentIndex", 4)
     process(ui["app"])
     assert stack.property("currentIndex") == 4
+    assert find(ui["window"], "logList").isVisible() is True
 
 
 def test_navigate_to_import_screen(ui):
@@ -252,6 +256,7 @@ def test_navigate_to_import_screen(ui):
     stack.setProperty("currentIndex", 5)
     process(ui["app"])
     assert stack.property("currentIndex") == 5
+    assert find(ui["window"], "selectFileButton").isVisible() is True
 
 
 def test_navigate_back_to_search(ui):
@@ -262,6 +267,7 @@ def test_navigate_back_to_search(ui):
     stack.setProperty("currentIndex", 0)
     process(ui["app"])
     assert stack.property("currentIndex") == 0
+    assert find(ui["window"], "searchInput").isVisible() is True
 
 
 # ---------------------------------------------------------------------------
@@ -299,12 +305,12 @@ def test_import_nonexistent_file_updates_status_text(ui):
     window.setProperty("selectedXlsxPath", "/nonexistent/path/that/does/not/exist.xlsx")
     process(ui["app"])
 
-    invoke(window, "doImportXlsx")  # no arg — calls doImportXlsx without force
-    # Call via adapter directly since invokeMethod with args is complex
-    import json as _json
-    res = _json.loads(ui["adapter"].importXlsx("/nonexistent/path/that/does/not/exist.xlsx", False, "Admin"))
-    assert res["ok"] is False
-    assert res["error"]  # some error message present
+    QMetaObject.invokeMethod(window, "doImportXlsx", Qt.DirectConnection, Q_ARG("QVariant", False))
+    process(ui["app"])
+
+    status_txt = find(window, "importStatusText").property("text")
+    assert "เกิดข้อผิดพลาด" in status_txt
+    window.setProperty("selectedXlsxPath", "")
 
 
 def test_selected_file_path_text_shows_placeholder_when_no_file(ui):
@@ -322,8 +328,13 @@ def test_selected_file_path_text_shows_placeholder_when_no_file(ui):
 def test_selected_file_path_shows_path_when_file_set(ui):
     """selectedFilePath text shows the actual path when file is selected."""
     window = ui["window"]
-    window.setProperty("selectedXlsxPath", "/home/user/roster.xlsx")
+    sample_path = "/home/user/roster.xlsx"
+    window.setProperty("selectedXlsxPath", sample_path)
     process(ui["app"])
+
+    txt = find(window, "selectedFilePath")
+    assert txt is not None
+    assert sample_path in txt.property("text")
 
     window.setProperty("selectedXlsxPath", "")
 
@@ -377,13 +388,17 @@ def test_preview_diff_populates_in_page_preview_card(ui, tmp_path):
 # 5. Detail Screen State
 # ---------------------------------------------------------------------------
 
+@pytest.mark.xfail(strict=True, reason="Prod bug: StudentDetailView.qml uses 'selectedStudent !== null' (Python None becomes undefined, and undefined !== null is True)")
 def test_detail_screen_no_student_selected(ui):
-    """When no student is selected, selectedStudent is null."""
+    """When selectedStudent is cleared to None, infoCard must hide."""
     window = ui["window"]
-    # Reset selection
+    find(window, "mainStack").setProperty("currentIndex", 1)
+    process(ui["app"])
+    assert find(window, "infoCard").isVisible() is False
     window.setProperty("selectedStudent", None)
     process(ui["app"])
     assert window.property("selectedStudent") is None
+    assert find(window, "infoCard").isVisible() is False
 
 
 def test_action_feedback_empty_on_start(ui):
@@ -394,14 +409,18 @@ def test_action_feedback_empty_on_start(ui):
 
 
 def test_action_feedback_shown_after_status_change(ui):
-    """After a status update via adapter, feedback text is set via QML signal."""
-    # Call the adapter slot directly (simulates what dialog.onAccepted does)
-    res = json.loads(
-        ui["adapter"].updateStatus(1001, "on_leave", "ทดสอบ UI", "Admin")
-    )
-    assert res["ok"] is True
-    # Verify the adapter returned success — QML would then set actionFeedback.text
-    # (We can't simulate dialog.onAccepted directly, but we can verify the slot works)
+    """Accepting statusDialog populates actionFeedback banner with success text."""
+    window = ui["window"]
+    QMetaObject.invokeMethod(window, "loadStudentDetail", Qt.DirectConnection, Q_ARG("QVariant", 1001))
+    process(ui["app"])
+
+    find(window, "statusCombo").setProperty("currentIndex", 1)  # on_leave
+    find(window, "statusDialog").accept()
+    process(ui["app"])
+
+    feedback = find(window, "actionFeedback")
+    assert "✓" in feedback.property("text")
+    assert "on_leave" in feedback.property("text")
 
 
 # ---------------------------------------------------------------------------
@@ -439,7 +458,7 @@ def test_qml_root_is_application_window(ui):
     """Root QML object is an ApplicationWindow (has title property)."""
     window = ui["window"]
     title = window.property("title")
-    assert title and "Student" in title or "นักเรียน" in title
+    assert title and ("Student" in title or "นักเรียน" in title)
 
 
 def test_all_required_objectnames_found(ui):
@@ -569,19 +588,29 @@ def test_id_dialog_execution(ui):
     assert st["student_id"] == 9901
 
 
+@pytest.mark.xfail(strict=True, reason="Prod bug: BulkPromotionView.qml hardcodes BE years 2567->2568 instead of CE/dynamic terms")
 def test_bulk_promote_button_execution(ui):
-    """Clicking btnPromote triggers bulk promotion and displays count in UI."""
+    """Clicking btnPromote must promote active CE 2024 ม.3 student to CE 2025 ม.4."""
     btn = find(ui["window"], "btnPromote")
     assert btn is not None
     btn.clicked.emit()
     process(ui["app"])
 
-    res_txt = find(ui["window"], "promoteResultText")
-    assert "สำเร็จ" in res_txt.property("text")
+    res_txt = find(ui["window"], "promoteResultText").property("text")
+    assert "เลื่อนชั้น 1 คน" in res_txt
+    row = ui["conn"].execute(
+        "SELECT academic_year, grade_level FROM enrollments WHERE student_id = 1001 ORDER BY academic_year DESC, semester DESC, id DESC LIMIT 1"
+    ).fetchone()
+    assert row is not None and row[0] == 2025 and row[1] == "ม.4"
 
 
-def test_export_snapshot_button_execution(ui):
-    """Clicking btnExportSnapshot generates snapshot and displays success in UI."""
+def test_export_snapshot_button_execution(ui, tmp_path, monkeypatch):
+    """Clicking btnExportSnapshot generates snapshot inside tmp_path and displays success in UI."""
+    from apps.student_management_app.adapters import student_admin_adapter
+
+    out_snap = tmp_path / "exported_snapshot.sqlite"
+    monkeypatch.setattr(student_admin_adapter, "_default_snapshot_output_path", lambda: str(out_snap))
+
     btn = find(ui["window"], "btnExportSnapshot")
     assert btn is not None
     btn.clicked.emit()
@@ -589,17 +618,20 @@ def test_export_snapshot_button_execution(ui):
 
     status_txt = find(ui["window"], "exportStatusText")
     assert "สำเร็จ" in status_txt.property("text")
+    assert out_snap.exists()
+    assert "3 คน" in status_txt.property("text")
 
 
 def test_load_logs_populates_log_model(ui):
-    """Calling loadLogs fills logModel with activity history."""
+    """Calling loadLogs fills logModel with recorded activity history."""
+    ui["adapter"].updateStatus(1001, "on_leave", "seed log", "Admin")
     window = ui["window"]
     invoke(window, "loadLogs")
     process(ui["app"])
 
     model = find(window, "logModel")
     assert model is not None
-    assert model.property("count") >= 0
+    assert model.property("count") >= 1
 
 
 def test_first_launch_dialog_opens_on_blank_db(qapp, tmp_path):

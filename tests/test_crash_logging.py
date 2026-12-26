@@ -42,7 +42,7 @@ def test_setup_app_logging_namespaces_and_caplog(tmp_path, monkeypatch, caplog):
         logging.getLogger("apps.sample").info("app event")
         logging.getLogger("core.sample").warning("core warn")
         logging.getLogger("data.sample").error("data err")
-    assert any("app event" in m for m in caplog.messages)
+    assert all(any(s in m for m in caplog.messages) for s in ("app event", "core warn", "data err"))
     text = (tmp_path / "app.log").read_text(encoding="utf-8")
     assert all(s in text for s in ("app event", "core warn", "data err"))
 
@@ -112,7 +112,10 @@ def test_enable_faulthandler_reopens_and_handles_missing_fileno(tmp_path, monkey
     crash_hooks.enable_faulthandler(tmp_path / "fh2")
     assert first_handle.closed and crash_hooks._crash_log_file is not None
     monkeypatch.setattr(Path, "open", lambda self, *a, **kw: io.StringIO())
-    crash_hooks.enable_faulthandler(tmp_path / "fh2")
+    with caplog.at_level(logging.WARNING, logger="smte.crash"):
+        crash_hooks.enable_faulthandler(tmp_path / "fh2")
+    assert any("faulthandler unavailable" in m for m in caplog.messages)
+    caplog.clear()
     monkeypatch.setattr(Path, "mkdir", lambda self, *a, **kw: (_ for _ in ()).throw(PermissionError("ro")))
     with caplog.at_level(logging.WARNING, logger="smte.crash"):
         crash_hooks.enable_faulthandler(tmp_path / "blocked")
@@ -148,6 +151,23 @@ def test_qt_hooks_safe_without_pyside6(monkeypatch):
         lambda name, *a, **kw: (_ for _ in ()).throw(ImportError("no qt")) if name.startswith("PySide6") else real_import(name, *a, **kw),
     )
     crash_hooks.install_qt_message_handler()
+    assert crash_hooks._qt_handler_installed is False
+
+    connected = []
+
+    class _FakeSignal:
+        def connect(self, fn):
+            connected.append(fn)
+
+    class _FakeEngine:
+        warnings = _FakeSignal()
+
+    eng = _FakeEngine()
+    crash_hooks.connect_qml_engine_warnings(eng)
+    assert len(connected) == 1
+    assert getattr(eng, "_smte_warnings_connected", False) is True
+    crash_hooks.connect_qml_engine_warnings(eng)
+    assert len(connected) == 1
     crash_hooks.connect_qml_engine_warnings(None)
 
 

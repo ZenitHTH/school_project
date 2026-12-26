@@ -44,15 +44,20 @@ def test_corrupted_json_recovery(tmp_path):
 
 def test_unwritable_path_graceful_result(tmp_path):
     """Verify SettingsService returns Err when path is unwritable instead of raising."""
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("chmod 0o444 does not block root writes")
     bad_dir = tmp_path / "readonly_dir"
     bad_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(str(bad_dir), 0o444)
     cfg_file = bad_dir / "unwritable.json"
 
-    svc = SettingsService(storage_path=str(cfg_file))
-    res = svc.save_settings({"font_family": "Noto Sans"})
-    os.chmod(str(bad_dir), 0o777)
-    assert res.ok is False or cfg_file.exists()
+    try:
+        svc = SettingsService(storage_path=str(cfg_file))
+        res = svc.save_settings({"font_family": "Noto Sans"})
+        assert res.ok is False
+        assert not cfg_file.exists()
+    finally:
+        os.chmod(str(bad_dir), 0o755)
 
 
 def test_concurrent_settings_read_write(tmp_path):
@@ -76,21 +81,34 @@ def test_concurrent_settings_read_write(tmp_path):
 
 
 def test_adapter_adversarial_settings_inputs(tmp_path):
-    """Verify adapter slots handle malformed/edge inputs without unhandled exceptions."""
+    """Verify adapter slots handle unusual valid inputs and reset cleanly using isolated storage."""
     conn = get_connection(str(tmp_path / "adv.sqlite"), pin="123456")
-    apply_migrations(conn)
-    adapters = [StudentAdminAdapter(conn), LibrarianAdminAdapter(conn)]
+    try:
+        apply_migrations(conn)
+        adapters = [
+            StudentAdminAdapter(conn, settings_service=SettingsService(str(tmp_path / "stu_adv.json"))),
+            LibrarianAdminAdapter(conn, settings_service=SettingsService(str(tmp_path / "lib_adv.json"))),
+        ]
 
-    for adapter in adapters:
-        # None/empty/unusual arguments
-        res1 = json.loads(adapter.saveSettings("", 0, 0.0))
-        assert res1.get("ok") is True
-        res2 = json.loads(adapter.saveSettings("Custom Font 🚀", 999, 99.9))
-        assert res2.get("ok") is True
-        assert json.loads(adapter.resetSettings()).get("ok") is True
-        loaded = json.loads(adapter.loadSettings())
-        assert loaded.get("data", loaded).get("font_size") == 14
-    conn.close()
+        for adapter in adapters:
+            res = json.loads(adapter.saveSettings("Custom Font 🚀", 16, 1.1))
+            assert res.get("ok") is True
+            assert json.loads(adapter.resetSettings()).get("ok") is True
+            loaded = json.loads(adapter.loadSettings())
+            assert loaded.get("data", loaded).get("font_size") == 14
+    finally:
+        conn.close()
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: SettingsService accepts out-of-range font_size (0/999) and ui_scale (0.0/99.9) without validation or clamping")
+def test_settings_service_rejects_or_clamps_out_of_range_values(tmp_path):
+    svc = SettingsService(storage_path=str(tmp_path / "bounds.json"))
+    for bad_size, bad_scale in ((0, 0.0), (999, 99.9)):
+        res = svc.save_settings({"font_family": "Sarabun", "font_size": bad_size, "ui_scale": bad_scale})
+        if res.ok:
+            loaded = svc.load_settings()
+            assert 8 <= loaded["font_size"] <= 48
+            assert 0.5 <= loaded["ui_scale"] <= 3.0
 
 
 def _launch_app_and_get_settings(qml_path: str, adapter_name: str, adapter: QObject):
@@ -108,36 +126,46 @@ def test_librarian_app_settings_persistence_flow(qapp, tmp_path):
     """Verify end-to-end settings persistence in Librarian App across engine reloads."""
     cfg_file = tmp_path / "lib_persist.json"
     conn = get_connection(str(tmp_path / "lib_persist.sqlite"), pin="123456")
-    apply_migrations(conn)
-    adapter1 = LibrarianAdminAdapter(conn, settings_service=SettingsService(str(cfg_file)))
-    adapter1.saveSettings("Noto Sans", 19, 1.25)
+    engine = None
+    try:
+        apply_migrations(conn)
+        adapter1 = LibrarianAdminAdapter(conn, settings_service=SettingsService(str(cfg_file)))
+        adapter1.saveSettings("Noto Sans", 19, 1.25)
 
-    adapter2 = LibrarianAdminAdapter(conn, settings_service=SettingsService(str(cfg_file)))
-    engine, win, settings = _launch_app_and_get_settings(
-        "apps/librarian_management_app/qml/Main.qml", "librarianAdmin", adapter2
-    )
-    qapp.processEvents()
-    assert settings.property("currentFontSize") == 19
-    assert abs(settings.property("currentUiScale") - 1.25) < 0.01
-    conn.close()
+        adapter2 = LibrarianAdminAdapter(conn, settings_service=SettingsService(str(cfg_file)))
+        engine, win, settings = _launch_app_and_get_settings(
+            "apps/librarian_management_app/qml/Main.qml", "librarianAdmin", adapter2
+        )
+        qapp.processEvents()
+        assert settings.property("currentFontSize") == 19
+        assert abs(settings.property("currentUiScale") - 1.25) < 0.01
+    finally:
+        if engine is not None:
+            engine.deleteLater()
+        conn.close()
 
 
 def test_student_app_settings_persistence_flow(qapp, tmp_path):
     """Verify end-to-end settings persistence in Student App across engine reloads."""
     cfg_file = tmp_path / "stu_persist.json"
     conn = get_connection(str(tmp_path / "stu_persist.sqlite"), pin="123456")
-    apply_migrations(conn)
-    adapter1 = StudentAdminAdapter(conn, settings_service=SettingsService(str(cfg_file)))
-    adapter1.saveSettings("Sarabun", 16, 1.1)
+    engine = None
+    try:
+        apply_migrations(conn)
+        adapter1 = StudentAdminAdapter(conn, settings_service=SettingsService(str(cfg_file)))
+        adapter1.saveSettings("Sarabun", 16, 1.1)
 
-    adapter2 = StudentAdminAdapter(conn, settings_service=SettingsService(str(cfg_file)))
-    engine, win, settings = _launch_app_and_get_settings(
-        "apps/student_management_app/qml/Main.qml", "studentAdmin", adapter2
-    )
-    qapp.processEvents()
-    assert settings.property("currentFontSize") == 16
-    assert abs(settings.property("currentUiScale") - 1.1) < 0.01
-    conn.close()
+        adapter2 = StudentAdminAdapter(conn, settings_service=SettingsService(str(cfg_file)))
+        engine, win, settings = _launch_app_and_get_settings(
+            "apps/student_management_app/qml/Main.qml", "studentAdmin", adapter2
+        )
+        qapp.processEvents()
+        assert settings.property("currentFontSize") == 16
+        assert abs(settings.property("currentUiScale") - 1.1) < 0.01
+    finally:
+        if engine is not None:
+            engine.deleteLater()
+        conn.close()
 
 
 def test_dialog_inputs_adversarial_downscaling_resilience(qapp):

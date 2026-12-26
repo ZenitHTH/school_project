@@ -4,13 +4,12 @@ Covers: StudentAdminAdapter, LibrarianAdminAdapter, BoothAdapter — all slots,
 JSON output, URL normalization, _sanitize_for_qml, error paths.
 """
 import json
-import sqlite3
 import pytest
 
 from data.db import get_connection
 from data.migrate import apply_migrations
 from apps.student_management_app.adapters.student_admin_adapter import (
-    StudentAdminAdapter, _sanitize_for_qml, NUMERIC_KEYS,
+    StudentAdminAdapter, _sanitize_for_qml,
 )
 from apps.librarian_management_app.adapters.librarian_admin_adapter import LibrarianAdminAdapter
 from apps.booth_app.adapters.booth_adapter import BoothAdapter
@@ -339,7 +338,7 @@ def test_librarian_student_sync_xlsx_and_backup_rotation(tmp_path):
             )
             assert applied["ok"] is True
             assert applied["data"]["backup_path"]
-            # Sleep briefly so timestamped backup names are distinct if needed, or rename doesn't collide
+            # Backup filenames include microseconds so consecutive runs remain distinct
             backups = sorted((tmp_path / "backups").glob("library_sync.pre_import_*.sqlite"))
             assert len(backups) <= 10
             if idx == 10:

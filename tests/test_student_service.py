@@ -91,8 +91,8 @@ def test_enrollment_service_bulk_promote(service_conn):
     )
     service_conn.commit()
 
-    e_svc.enroll_next_period(301, 2567, 1, "ม.1", 1)
-    e_svc.enroll_next_period(302, 2567, 1, "ม.6", 1)
+    e_svc.enroll_next_period(301, 2024, 1, "ม.1", 1)
+    e_svc.enroll_next_period(302, 2024, 1, "ม.6", 1)
 
     # Change classroom validation
     res_same = e_svc.change_classroom(301, 1)
@@ -102,9 +102,9 @@ def test_enrollment_service_bulk_promote(service_conn):
     res_move = e_svc.change_classroom(301, 3, reason="Transfer room")
     assert res_move.ok is True
 
-    # Bulk promote to 2567/2 or 2568/1
+    # Bulk promote to 2025/1
     res_promote = e_svc.promote_students(
-        source_year=2567, source_semester=1, target_year=2568, target_semester=1
+        source_year=2024, source_semester=1, target_year=2025, target_semester=1
     )
     assert res_promote.ok is True
     data = res_promote.data
@@ -113,11 +113,11 @@ def test_enrollment_service_bulk_promote(service_conn):
 
     enr_301 = e_svc.current_enrollment(301).data
     assert enr_301["grade_level"] == "ม.2"
-    assert enr_301["academic_year"] == 2568
+    assert enr_301["academic_year"] == 2025
     assert s_svc.get_status(302) == "graduated"
 
 
-def test_promote_students_sets_grade_6_status_to_graduated(service_conn):
+def test_graduated_status_is_terminal(service_conn):
     s_svc = StudentService(service_conn)
     e_svc = EnrollmentService(service_conn)
 
@@ -126,12 +126,41 @@ def test_promote_students_sets_grade_6_status_to_graduated(service_conn):
     )
     service_conn.commit()
 
-    e_svc.enroll_next_period(601, 2567, 1, "ม.6", 1)
+    e_svc.enroll_next_period(601, 2024, 1, "ม.6", 1)
 
-    res = e_svc.promote_students(source_year=2567, source_semester=1, target_year=2568, target_semester=1)
+    res = e_svc.promote_students(source_year=2024, source_semester=1, target_year=2025, target_semester=1)
     assert res.ok is True
     assert res.data["graduated_count"] == 1
-
-    # Student must now be graduated
     assert s_svc.get_status(601) == "graduated"
+
+    for bad_target in ("active", "on_leave", "transferred_out"):
+        t_res = s_svc.update_status(601, bad_target)
+        assert t_res.ok is False
+        assert "Illegal status transition" in t_res.error
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: change_student_id inserts phantom student_id_changes when old_id does not exist")
+def test_change_student_id_rejects_nonexistent_old_id(service_conn):
+    s_svc = StudentService(service_conn)
+    res = s_svc.change_student_id(old_id=99999, new_id=88888, reason="Ghost")
+    assert res.ok is False
+    cnt = service_conn.execute(
+        "SELECT COUNT(*) FROM student_id_changes WHERE old_id = 99999 AND new_id = 88888"
+    ).fetchone()[0]
+    assert cnt == 0
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: promote_students silently graduates any grade not in GRADE_MAP")
+def test_promote_students_does_not_graduate_unexpected_grade(service_conn):
+    s_svc = StudentService(service_conn)
+    e_svc = EnrollmentService(service_conn)
+
+    service_conn.execute(
+        "INSERT INTO students (student_id, full_name, status) VALUES (701, 'นักเรียน ชั้นผิดปกติ', 'active')"
+    )
+    service_conn.commit()
+    e_svc.enroll_next_period(701, 2024, 1, "ม.7", 1)
+
+    res = e_svc.promote_students(source_year=2024, source_semester=1, target_year=2025, target_semester=1)
+    assert (not res.ok) or (s_svc.get_status(701) != "graduated")
 

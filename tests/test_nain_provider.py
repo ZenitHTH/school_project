@@ -122,9 +122,7 @@ def test_fetch_nain_network_failure_retries_once(monkeypatch):
         return None
 
     monkeypatch.setattr(isbn_providers, "_fetch_text", fake)
-    import core.library.services.isbn_providers as mod
-
-    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(isbn_providers.time, "sleep", lambda s: None)
     assert _fetch_nain(ISBN, timeout=10.0) is None
     assert calls == [SEARCH_URL, SEARCH_URL]  # one retry, then give up
 

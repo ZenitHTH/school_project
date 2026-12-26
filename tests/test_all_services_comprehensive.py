@@ -7,7 +7,7 @@ from core.library.services.reservation_service import ReservationService
 from core.student.services.enrollment_service import EnrollmentService
 from core.student.services.student_service import StudentService
 from data.migrate import apply_migrations
-from data.repositories import book_repo, fine_repo, loan_repo, reservation_repo, student_repo
+from data.repositories import book_repo
 
 
 @pytest.fixture
@@ -82,7 +82,7 @@ def test_student_service_id_and_name_edits(conn):
     # Change ID
     r_id = svc.change_student_id(1001, 1002, reason="Typo in ID")
     assert r_id.ok
-    assert svc.get(1001).data is None or not svc.get(1001).ok
+    assert not svc.get(1001).ok
     assert svc.get(1002).ok
 
     # Same ID or duplicate rejected
@@ -101,10 +101,10 @@ def test_student_service_id_and_name_edits(conn):
 
 def test_enrollment_service_operations(conn):
     svc = EnrollmentService(conn)
-    # Enroll next period
+    # Enroll next period (CE year)
     r_enr = svc.enroll_next_period(
         student_id=1001,
-        academic_year=2567,
+        academic_year=2024,
         semester=1,
         grade_level="ม.1",
         room=2,
@@ -112,7 +112,6 @@ def test_enrollment_service_operations(conn):
         seq_no=1,
     )
     assert r_enr.ok
-    enr_id = r_enr.data["enrollment_id"]
 
     # Current enrollment
     curr = svc.current_enrollment(1001)
@@ -128,7 +127,7 @@ def test_enrollment_service_operations(conn):
     assert not svc.change_classroom(1001, new_room=3).ok
 
     # Class roster
-    r_roster = svc.get_class_roster(2567, 1, "ม.1", 3)
+    r_roster = svc.get_class_roster(2024, 1, "ม.1", 3)
     assert r_roster.ok
     assert len(r_roster.data) == 1
     assert r_roster.data[0]["student_id"] == 1001
@@ -139,7 +138,7 @@ def test_enrollment_service_operations(conn):
     assert len(r_stats.data) >= 1
 
     # Re-enrolling same student in same period fails
-    r_dup = svc.enroll_next_period(1001, 2567, 1, "ม.1", 3)
+    r_dup = svc.enroll_next_period(1001, 2024, 1, "ม.1", 3)
     assert not r_dup.ok
 
 
@@ -182,9 +181,10 @@ def test_catalog_service_operations(conn):
     assert c_res.ok
     copy_id = c_res.data["copy_id"]
 
-    # Mark copy damaged
+    # Mark copy damaged and verify persisted status
     m_res = svc.mark_copy(copy_id, status="damaged", reason="Water damage")
     assert m_res.ok
+    assert svc.get_copy_by_barcode("B001").data["status"] == "damaged"
 
     # Update book
     u_res = svc.update_book(book_id, title="สี่แผ่นดิน ฉบับสมบูรณ์")
@@ -196,9 +196,10 @@ def test_catalog_service_operations(conn):
     assert r_search.ok
     assert len(r_search.data) == 1
 
-    # Retire book
+    # Retire book (no history -> hard-deleted)
     ret_res = svc.retire_book(book_id)
     assert ret_res.ok
+    assert not svc.get_book(book_id).ok
 
 
 # ---------------------------------------------------------------------------
@@ -226,9 +227,10 @@ def test_reservation_and_fine_services(conn):
     assert active.ok
     assert len(active.data) >= 1
 
-    # Overdue loans
+    # Overdue loans (fresh checkout must not be overdue yet)
     overdue = loan_svc.get_overdue_loans()
     assert overdue.ok
+    assert overdue.data == []
 
     # Renew loan
     r_renew = loan_svc.renew(loan_id)
@@ -276,9 +278,26 @@ def test_reservation_and_fine_services(conn):
     assert r_pay.ok
     assert fine_svc.get_unpaid_total(1001) == 0
 
-    # Assess lost book fee
-    r_lost = fine_svc.assess_lost_book(loan_id)
+    # Assess lost book fee on a separate active unreturned loan
+    r_book2 = cat_svc.add_book(title="หนังสือสูญหาย", barcodes=["LOST01"])
+    r_loan2 = loan_svc.checkout(student_id=1001, barcode="LOST01")
+    assert r_loan2.ok
+    r_lost = fine_svc.assess_lost_book(r_loan2.data["loan_id"])
     assert r_lost.ok
+    assert fine_svc.get_unpaid_total(1001) > 0
+
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: FineService.assess_lost_book allows charging a lost-book fee on an already-returned loan")
+def test_fine_service_rejects_lost_book_on_returned_loan(conn):
+    cat_svc = CatalogService(conn)
+    loan_svc = LoanService(conn)
+    fine_svc = FineService(conn)
+    cat_svc.add_book(title="คืนแล้ว", barcodes=["RET01"])
+    r_loan = loan_svc.checkout(student_id=1001, barcode="RET01")
+    assert r_loan.ok
+    assert loan_svc.return_book(r_loan.data["loan_id"]).ok
+    res = fine_svc.assess_lost_book(r_loan.data["loan_id"])
+    assert not res.ok
 
 
 def test_catalog_service_adjust_total_copies(conn):
@@ -315,16 +334,22 @@ def test_catalog_service_adjust_total_copies(conn):
     r_loan = loan_svc.checkout(student_id=1001, barcode=avail["barcode"])
     assert r_loan.ok
 
-    # Now 1 copy is on loan, 3 are available (total 4).
-    # Attempting to reduce below 1 should fail because 1 copy is on loan.
-    r_fail = cat_svc.adjust_total_copies(book_id, target_total=0)
-    assert not r_fail.ok
-
-    # Attempting to reduce down to 0 copies when on loan is 1 is rejected.
-    # Reducing to 1 (removing 3 unloaned available copies) should succeed.
+    # Attempting to reduce down to 0 copies fails minimum guard;
+    # reducing to 1 (removing 3 unloaned available copies) should succeed.
     r_to_one = cat_svc.adjust_total_copies(book_id, target_total=1)
     assert r_to_one.ok
     assert r_to_one.data["total_copies"] == 1
+
+    # Actually exercise the on_loan count guard using a second student (avoid max_active_loans=3)
+    conn.execute("INSERT INTO students (student_id, full_name, status) VALUES (1002, 'ผู้ยืม สอง', 'active')")
+    conn.commit()
+    r_add_guard = cat_svc.add_book(title="ทดสอบกันลบเล่มยืม", copy_count=3)
+    b_guard_id = r_add_guard.data["book_id"]
+    for bc in r_add_guard.data["barcodes"][:2]:
+        assert loan_svc.checkout(student_id=1002, barcode=bc).ok
+    r_guard_fail = cat_svc.adjust_total_copies(b_guard_id, target_total=1)
+    assert not r_guard_fail.ok
+    assert "loan" in r_guard_fail.error.lower() or "ยืม" in r_guard_fail.error
 
     # 5. Sequence non-collision when tail copy is on loan and middle copy is removed
     r_add2 = cat_svc.add_book(title="ธรณีวิทยา", copy_count=3)

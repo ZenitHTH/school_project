@@ -1,82 +1,91 @@
-# Rust-Style Result Type (`core/shared/result.py`)
+---
+owners:
+  - core/shared/result.py
+  - core/shared/result_guards.py
+tests:
+  - tests/test_result_type.py
+  - tests/test_service_crash_guards.py
+  - tests/test_adapter_crash_guards.py
+  - tests/test_safe_boundaries.py
+last_synced: b260b0c
+---
 
-## Motivation
-In earlier versions, operations returned basic dataclasses or threw exceptions across layers. The new Rust-inspired `Result[T, E]` provides:
-1. Explicit success (`Ok`) and failure (`Err`) states.
-2. Accumulation of non-fatal warnings (e.g., spelling differences or missing optional attributes).
-3. Monadic combinators (`map`, `map_err`, `and_then`) and unwrap methods.
-4. 100% backward-compatibility with legacy properties (`ok`, `data`, `error`).
+# Rust-Style Result Type & Crash Guards
+
+All service boundaries return `Result[T, E]` from `core/shared/result.py` instead of raising unhandled exceptions across layers. Boundary decorators in `core/shared/result_guards.py` enforce safe failure conversion at both the service and Qt `@Slot` layers.
 
 ---
 
-## API Summary
+## 1. `Result[T, E]` API (`core/shared/result.py`)
 
 ```python
 from core.shared.result import Ok, Err, Result, UnwrapFailedError
 
-# 1. Constructors
 res_ok = Ok("value", warnings=["non-critical warning"])
 res_err = Err("error message", data=None, warnings=["context"])
 
-# Legacy factory methods (100% compatible)
+# Backward-compatible factory methods
 res_leg = Result.success(data="legacy")
 res_fail = Result.fail(error="failed")
-
-# 2. Inspectors
-res.is_ok() -> bool
-res.is_err() -> bool
-res.has_warnings() -> bool
-res.warnings -> List[str]
-
-# 3. Warning Accumulators
-res.with_warning("new warning message")
-res.with_warnings(["w1", "w2"])
-
-# 4. Unwraps
-res.unwrap() -> T                  # Raises UnwrapFailedError on Err
-res.unwrap_or(default: T) -> T     # Returns default on Err
-res.expect("Custom msg") -> T      # Raises UnwrapFailedError with custom message
-
-# 5. Combinators
-res.map(lambda x: x * 2)           # Transforms data if Ok, keeps Err & warnings
-res.map_err(lambda e: f"Err: {e}") # Transforms error if Err
-res.and_then(fn)                   # Chains function returning Result; merges warnings from both steps
-
-# 6. Serialization
-res.to_dict() -> {"ok": bool, "data": Any, "error": Optional[str], "warnings": List[str]}
 ```
 
+- **Fields**: `ok: bool`, `error: Optional[E]`, `data: Optional[T]`, `warnings: List[str]`.
+- **Inspectors**: `is_ok()`, `is_err()`, `has_warnings()`.
+- **Warnings**: fluent `with_warning(msg)`, `with_warnings(msgs)`.
+- **Unwraps**: `unwrap()`, `unwrap_or(default)`, `expect(msg)` (raises `UnwrapFailedError` on `Err`).
+- **Combinators**: `map(op)`, `map_err(op)`, `and_then(op)` (merges warnings from both steps).
+- **Serialization**: `to_dict()` → `{"ok", "data", "error", "warnings"}`.
+
+### Constructor Style Split Across the Codebase
+Both styles produce identical `Result` instances, with each module consistently using one convention:
+
+| Style | Modules |
+|---|---|
+| `Result.success(...)` / `Result.fail(...)` (legacy) | `core/importers/{build_db,xlsx_diff_importer,xlsx_validator}.py`, `core/library/services/{catalog,fine,loan,reservation}_service.py`, `core/student/services/{enrollment,student}_service.py`, `data/sync/{apply,diff,export}.py`, `core/shared/result_guards.py` |
+| `Ok(...)` / `Err(...)` (Rust-style) | `core/library/services/{book_transfer,chulabook,isbn}_service.py`, `core/student/services/{student_sync_loader,student_sync_service}.py`, `core/shared/settings_service.py`, `core/shared/db_transfer/{backup,manifest,sqlite_io,xlsx_io}.py` |
+
 ---
 
-## Integration in Codebase
-- **Excel Roster Importer (`core/importers/xlsx_diff_importer.py`)**: Emits warnings when names differ slightly (`identity_conflicts`) or when active students are missing from the incoming spreadsheet.
-- **Adapters (`apps/student_management_app/adapters/student_admin_adapter.py`)**: Serializes `"warnings": res.warnings` into JSON payload returned to QML.
+## 2. Crash-Boundary Guards (`core/shared/result_guards.py`)
 
----
-
-## Crash-Boundary Guards (`core/shared/result_guards.py`)
-
-To ensure unexpected exceptions never escape service boundaries or crash the PySide6/QML runtime with silent `undefined` values, `core/shared/result_guards.py` provides Rust-style `catch_unwind` and Qt `@Slot` decorators:
-
-### 1. Service-Layer Guard (`@catch_result`)
+### Service-Layer Guard (`@catch_result`)
 ```python
 @catch_result(logger_name="smte.service", default_error=DEFAULT_ERROR_MSG, log_err=True)
 ```
-- Catches unhandled `Exception`s in `Result`-returning service functions/methods, logs the full traceback with `logger.exception(...)`, and converts the failure into `Result.fail(f"{default_error}: {type(exc).__name__}: {exc}")` (default fallback message: `"เกิดข้อผิดพลาดภายในระบบ"`).
-- When `log_err=True` and the wrapped function returns an `Err` (`isinstance(res, Result) and not res.ok`), emits a `WARNING` log entry automatically.
-- Applied across **55/55** public `Result`-returning functions/methods in `core/library/services/`, `core/student/services/`, and `core/shared/settings_service.py` (verified by `tests/test_service_crash_guards.py`).
+- Catches unhandled `Exception`s, logs full traceback via `logger.exception(...)`, and returns `Result.fail(f"{default_error}: {type(exc).__name__}: {exc}")` (default Thai message: `"เกิดข้อผิดพลาดภายในระบบ"`).
+- When `log_err=True` and the wrapped function returns an `Err` (`isinstance(res, Result) and not res.ok`), logs a `WARNING`.
+- Marks wrapper with `_smte_result_guard = True`.
+- Applied **55 times** across `core/` services (`core/library/services/`, `core/student/services/`, `core/shared/settings_service.py`), verified by `tests/test_service_crash_guards.py`.
 
-### 2. Qt `@Slot` Boundary Guards (`@safe_slot_*`)
-All `@safe_slot_*` decorators must sit **directly beneath `@Slot(...)`** so PySide6 registers the guarded wrapper rather than bypassing it:
+### Qt `@Slot` Boundary Guards (`@safe_slot_*`)
+Every `@safe_slot_*` decorator **must sit directly beneath `@Slot(...)`** so PySide6 registers the guarded wrapper (tracked via `_smte_slot_order_ok = not hasattr(fn, "_slots")`).
 
 | Decorator | Fallback on Unhandled Exception | Extra Behavior |
 |---|---|---|
-| `@safe_slot_result(logger_name, default_error)` | `{"ok": False, "error": "<msg>: <Exc>: <detail>", "data": None}` (JSON) | Logs `WARNING` when returned JSON object has `"ok": false` |
-| `@safe_slot_list(logger_name)` | `"[]"` (JSON array string) | Logs full traceback via `logger.exception(...)` |
-| `@safe_slot_dict(logger_name)` | `"{}"` (JSON object string) | Logs full traceback via `logger.exception(...)` |
+| `@safe_slot_result(logger_name, default_error)` | `{"ok": False, "error": "<msg>: <Exc>: <detail>", "data": None}` | Logs `WARNING` when returned JSON object has `"ok": false` |
+| `@safe_slot_list(logger_name)` | `"[]"` | Logs full traceback |
+| `@safe_slot_dict(logger_name)` | `"{}"` | Logs full traceback |
 | `@safe_slot_bool(default=False, logger_name=...)` | `default` (`bool`) | Backed by `safe_slot_value` |
 | `@safe_slot_int(default=0, logger_name=...)` | `default` (`int`) | Backed by `safe_slot_value` |
-| `@safe_slot_void(logger_name)` | `None` | Swallows/logs exception on void slots |
+| `@safe_slot_void(logger_name)` | `None` | Logs and swallows exception |
 
-- **`inspect_qt_slot_safety(cls) -> list[str]`**: Walks `cls.__mro__` (skipping `object` and `PySide6` bases) and returns any `@Slot` method missing `_smte_safe_slot` or placed above `@Slot` (`_smte_slot_order_ok == False`).
-- Enforced across **85/85** Qt `@Slot` methods (`SettingsAdapterMixin`: 7, `LibrarianAdminAdapter`: 50, `StudentAdminAdapter`: 17, `BoothAdapter`: 11), verified by `tests/test_safe_boundaries.py` and `tests/test_adapter_crash_guards.py`.
+- `safe_slot_value` copies mutable fallbacks (`list`, `dict`, `set`) before returning.
+- **`inspect_qt_slot_safety(cls) -> list[str]`**: walks `cls.__mro__` (skipping `object` and `PySide6`) and returns any `@Slot` method missing `_smte_safe_slot` or placed above `@Slot` (`_smte_slot_order_ok == False`). Used by `tests/test_safe_boundaries.py` and `tests/test_adapter_crash_guards.py` (no production callers).
+- Guards **85** distinct Qt `@Slot` methods (`SettingsAdapterMixin`: 7, `LibrarianAdminAdapter`: 50, `StudentAdminAdapter`: 17, `BoothAdapter`: 11).
+
+---
+
+## Known Caveats / Code Drift
+- `SettingsAdapterMixin` (`core/shared/settings_adapter_mixin.py`) wraps `getLogInfo`, `getSystemLogs`, and `openLogFolder` in inner `try/except` blocks even though `@safe_slot_result` is already applied, and its `saveSettings`/`loadSettings`/`resetSettings` JSON payloads omit the `"warnings"` key.
+- `core/network/lan_server.py` wraps service results in JSON via HTTP handlers rather than `@catch_result` (protocol errors return 4xx/5xx; business errors return HTTP 200 with `{"ok": false, ...}`).
+
+---
+
+## Related Pages
+- [[wiki/architecture/logging-and-diagnostics|Logging & Diagnostics]]
+- [[wiki/database/repositories|Repositories & Data Layer]]
+- [[wiki/services/student-service|Student & Enrollment Services]]
+- [[wiki/services/library-services|Library Services]]
+- [[wiki/services/excel-diff-importer|Excel Diff Importer]]
+- [[wiki/services/sync-service|Sync Service]]
+- [[wiki/architecture/overview|System Overview]]

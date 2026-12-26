@@ -15,7 +15,7 @@ from core.library.services.isbn_providers import _fetch_json
 from core.library.services.isbn_service import IsbnLookupService
 from core.library.services.loan_service import LoanService
 from core.library.services.reservation_service import ReservationService
-from core.shared.result import Result
+from core.shared.result import Ok, Result
 from core.shared.settings_service import SettingsService
 from core.student.services import student_sync_loader, student_sync_service
 from core.student.services.enrollment_service import EnrollmentService
@@ -64,7 +64,8 @@ def _audit_service_ast():
     missing, wrong = [], []
     paths = sorted(p for pat in _SERVICE_GLOBS for p in glob.glob(pat))
     for path in paths:
-        tree = ast.parse(open(path, encoding="utf-8").read())
+        with open(path, encoding="utf-8") as fh:
+            tree = ast.parse(fh.read())
         nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
         for cls in (n for n in tree.body if isinstance(n, ast.ClassDef)):
             nodes.extend(m for m in cls.body if isinstance(m, ast.FunctionDef))
@@ -152,13 +153,18 @@ def test_sync_services_catch_crashes_and_log_traceback(caplog, tmp_path):
         "source_type": "snapshot_sqlite", "detected_year": 2025, "detected_semester": 1,
         "students": [], "enrollments": [], "id_changes": [], "students_by_id": {}, "warnings": [],
     }
-    with patch.object(student_sync_service, "load_sync_source", return_value=Result.success(fake_snap)):
+    with patch.object(student_sync_service, "load_sync_source", return_value=Ok(fake_snap)):
         _assert_crash_caught(caplog, "smte.student.sync", student_sync_service.preview_student_sync, _BrokenConn(), "x.sqlite")
         _assert_crash_caught(caplog, "smte.student.sync", student_sync_service.apply_student_sync, _BrokenConn(), "x.sqlite")
 
     with patch.object(student_sync_loader, "normalize_file_path", side_effect=RuntimeError("path crash")):
         _assert_crash_caught(caplog, "smte.student.sync", student_sync_loader.validate_sync_source_path, _BrokenConn(), "x.xlsx")
-        _assert_crash_caught(caplog, "smte.student.sync", student_sync_loader.load_sync_source, _BrokenConn(), str(tmp_path / "x.xlsx"))
+
+    # Exercise load_sync_source's own @catch_result decorator directly
+    sqlite_file = tmp_path / "x.sqlite"
+    sqlite_file.write_bytes(b"")
+    with patch.object(student_sync_loader, "_has_transfer_manifest", side_effect=RuntimeError("loader crash")):
+        _assert_crash_caught(caplog, "smte.student.sync", student_sync_loader.load_sync_source, _BrokenConn(), str(sqlite_file))
 
 
 def test_settings_service_catches_io_crash_and_logs_traceback(caplog, tmp_path):

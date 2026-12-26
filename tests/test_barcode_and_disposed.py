@@ -85,10 +85,16 @@ def test_mark_copy_disposed_requires_reason(conn):
     assert ok_res.ok
     assert ok_res.data["status"] == "disposed"
 
-    # Damaged without reason is allowed (intermediate report)
+
+@pytest.mark.xfail(strict=True, reason="Prod bug: mark_copy allows un-disposing a disposed copy back to damaged")
+def test_mark_copy_disposed_is_terminal(conn):
+    svc = CatalogService(conn)
+    res = svc.add_book(title="เคมี ม.3", copy_count=1)
+    copy_id = res.data["copy_ids"][0]
+    assert svc.mark_copy(copy_id, "disposed", reason="จำหน่ายออกถาวร").ok
+
     dmg_res = svc.mark_copy(copy_id, "damaged")
-    assert dmg_res.ok
-    assert dmg_res.data["status"] == "damaged"
+    assert not dmg_res.ok
 
 
 def test_export_label_sheet_pdf(tmp_path):
@@ -97,7 +103,13 @@ def test_export_label_sheet_pdf(tmp_path):
 
     export_label_sheet_pdf(copies, output_pdf, cols=3, rows=8)
     assert os.path.exists(output_pdf)
-    assert os.path.getsize(output_pdf) > 2000
+    with open(output_pdf, "rb") as f:
+        raw = f.read()
+    assert raw.startswith(b"%PDF-1.4")
+    assert b"/Count 2" in raw
+    assert b"(SMTE-00042-01)" in raw
+    assert b"(SMTE-00042-25)" in raw
+    assert len(raw) > 2000
 
 
 def test_librarian_admin_adapter_barcodes_and_pdf(conn, tmp_path):
@@ -150,14 +162,28 @@ def test_export_label_sheet_pdf_escapes_special_and_non_ascii_chars(tmp_path):
         raw = f.read()
     assert raw.startswith(b"%PDF-1.4")
     assert b"SMTE-\\(01\\)\\\\A" in raw
+    # Code128-B barcode labels are ASCII-only; non-ASCII barcode characters degrade to '?'
+    assert b"(SMTE-???-02)" in raw
 
 
-def test_export_label_sheet_pdf_with_ascii_and_thai_titles(tmp_path):
+def test_export_label_sheet_pdf_with_ascii_and_thai_titles(tmp_path, monkeypatch):
+    from core.library.services import label_qt_renderer
+
+    qt_calls = []
+    real_qt_export = label_qt_renderer.export_label_sheet_qt_pdf
+
+    def spy_qt_export(*args, **kwargs):
+        qt_calls.append(args[1])
+        return real_qt_export(*args, **kwargs)
+
+    monkeypatch.setattr(label_qt_renderer, "export_label_sheet_qt_pdf", spy_qt_export)
+
     ascii_pdf = str(tmp_path / "ascii_titles.pdf")
     export_label_sheet_pdf(
         [{"barcode": "SMTE-00001-01", "title": "Physics Vol 1"}],
         ascii_pdf,
     )
+    assert qt_calls == []
     with open(ascii_pdf, "rb") as f:
         raw = f.read()
     assert raw.startswith(b"%PDF-1.4")
@@ -168,6 +194,7 @@ def test_export_label_sheet_pdf_with_ascii_and_thai_titles(tmp_path):
         [{"barcode": "SMTE-00001-01", "title": "ชีววิทยา ม.1 เล่ม 1"}],
         thai_pdf,
     )
+    assert qt_calls == [thai_pdf]
     with open(thai_pdf, "rb") as f:
         thai_raw = f.read()
     assert thai_raw.startswith(b"%PDF-")
@@ -208,8 +235,11 @@ def test_export_label_sheet_pdf_with_ascii_and_thai_titles(tmp_path):
     long_thai_pdf = str(tmp_path / "long_thai.pdf")
     long_thai = "หนังสือเรียนรายวิชาเพิ่มเติมวิทยาศาสตร์และเทคโนโลยี ชีววิทยา ชั้นมัธยมศึกษาปีที่ 4 เล่ม 1 ฉบับปรับปรุง พ.ศ. 2560"
     export_label_sheet_pdf([{"barcode": "SMTE-00002-02", "title": long_thai}], long_thai_pdf)
+    assert long_thai_pdf in qt_calls
     with open(long_thai_pdf, "rb") as f:
-        assert f.read().startswith(b"%PDF-")
+        long_thai_raw = f.read()
+    assert long_thai_raw.startswith(b"%PDF-")
+    assert len(long_thai_raw) > 2000
 
 
 def test_export_labels_pdf_normalizes_file_url(conn, tmp_path):

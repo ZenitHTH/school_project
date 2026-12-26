@@ -65,8 +65,28 @@ def test_null_isbn_roundtrip_adapter_json(librarian):
     book = json.loads(adapter.getBook(book_id))
     assert book['isbn'] == ''
     hits = json.loads(adapter.searchBooks('หนังสือไม่มี ISBN 2'))
-    assert any(b['book_id'] == book_id for b in hits)
-    assert hits[0]['isbn'] == ''
+    target = next((b for b in hits if b['book_id'] == book_id), None)
+    assert target is not None
+    assert target['isbn'] == ''
+
+
+def test_lend_and_return_book_without_isbn(librarian):
+    from core.library.services.loan_service import LoanService
+
+    _, conn = librarian
+    conn.execute("INSERT INTO students (student_id, full_name, status) VALUES (901, 'นักเรียน ไม่มี ISBN', 'active')")
+    conn.commit()
+
+    cat_svc = CatalogService(conn)
+    add_res = cat_svc.add_book(title='นิทานไม่มี ISBN', isbn=None, copy_count=1)
+    assert add_res.is_ok()
+    barcode = add_res.data['barcodes'][0]
+
+    loan_svc = LoanService(conn)
+    co = loan_svc.checkout(student_id=901, barcode=barcode)
+    assert co.ok is True
+    ret = loan_svc.return_book(co.data['loan_id'])
+    assert ret.ok is True
 
 
 def test_update_book_empty_isbn_stays_null(librarian):

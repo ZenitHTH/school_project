@@ -19,7 +19,7 @@ from data.migrate import apply_migrations
 from data.repositories import book_repo
 from apps.librarian_management_app.adapters.librarian_admin_adapter import LibrarianAdminAdapter
 
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
 @pytest.fixture(scope="session")
@@ -96,10 +96,10 @@ def test_search_repeated_enter_does_not_crash(catalog_fixture):
     search_input.setProperty("text", "คณิตศาสตร์")
     app.processEvents()
 
-    # Dispatch Return twice consecutively
-    _dispatch_return_key(window)
+    # Dispatch Return twice consecutively to the focused search input
+    _dispatch_return_key(search_input)
     app.processEvents()
-    _dispatch_return_key(window)
+    _dispatch_return_key(search_input)
     app.processEvents()
 
     assert catalog_model.property("count") == 1
@@ -183,20 +183,22 @@ def test_catalog_view_layout_bounds_prevent_explosion(catalog_fixture):
 
     del_item = del_comp.create(engine.rootContext())
     assert del_item is not None
+    try:
+        col_layout = [c for c in del_item.findChildren(QObject) if c.metaObject().className() == "QQuickColumnLayout"][0]
+        layout_attached = [c for c in col_layout.children() if "LayoutAttached" in c.metaObject().className()][0]
 
-    col_layout = [c for c in del_item.findChildren(QObject) if c.metaObject().className() == "QQuickColumnLayout"][0]
-    layout_attached = [c for c in col_layout.children() if "LayoutAttached" in c.metaObject().className()][0]
+        assert layout_attached.property("fillWidth") is True
+        assert layout_attached.property("minimumWidth") == 280.0
+        assert layout_attached.property("preferredWidth") == 380.0
 
-    assert layout_attached.property("fillWidth") is True
-    assert layout_attached.property("minimumWidth") == 280.0
-    assert layout_attached.property("preferredWidth") == 380.0
-
-    texts = [c for c in col_layout.findChildren(QObject) if "Text" in c.metaObject().className()]
-    assert len(texts) == 2
-    for t in texts:
-        assert t.property("maximumLineCount") == 1
-        t_attached = [c for c in t.children() if "LayoutAttached" in c.metaObject().className()][0]
-        assert t_attached.property("fillWidth") is True
+        texts = [c for c in col_layout.findChildren(QObject) if "Text" in c.metaObject().className()]
+        assert len(texts) == 2
+        for t in texts:
+            assert t.property("maximumLineCount") == 1
+            t_attached = [c for c in t.children() if "LayoutAttached" in c.metaObject().className()][0]
+            assert t_attached.property("fillWidth") is True
+    finally:
+        del_item.deleteLater()
 
 
 def test_open_dialogs_twice_is_idempotent(catalog_fixture):
@@ -213,3 +215,7 @@ def test_open_dialogs_twice_is_idempotent(catalog_fixture):
 
     edit_dialog = window.findChild(QObject, "editBookDialog")
     assert edit_dialog.property("visible") is True
+    assert window.findChild(QObject, "editBookTitleInput").property("text") == "พิฆาตคณิตศาสตร์ ม.ต้น"
+    assert window.findChild(QObject, "editBookAuthorInput").property("text") == "author"
+    assert window.findChild(QObject, "editBookIsbnInput").property("text") == "9786163749178"
+    assert window.findChild(QObject, "editBookShelfInput").property("text") == "A-2"

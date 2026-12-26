@@ -1,77 +1,91 @@
+---
+owners:
+  - apps/booth_app/
+tests:
+  - tests/test_ui_booth.py
+  - tests/test_booth_adapter_lan.py
+  - tests/test_booth_lan.py
+  - tests/test_booth_settings_and_switch_ui.py
+  - tests/test_adapter_crash_guards.py
+  - tests/test_app_logging_wiring.py
+  - tests/test_qml_loads.py
+last_synced: b260b0c
+---
+
 # Self-Service Kiosk Booth App Architecture (`apps/booth_app/`)
 
-## 1. Overview
-The Booth App is a lightweight, high-speed, self-service kiosk intended for library entrance stations where students checkout and return books by scanning their student ID card and book barcodes.
-
-In production deployment, `apps/booth_app` runs as a **thin LAN client** with no local `library.sqlite` file:
-- Talks to the embedded `BoothLanServer` hosted by `apps/librarian_management_app` over stdlib **HTTP/1.1 keep-alive** (`core/network/lan_client.py`, default port `8765`, `X-Booth-Token` header).
-- Discovers the Librarian PC automatically via **UDP broadcast** (`core/network/lan_discovery.py`, port `8766`, magic `SMTE_DISCOVER_LIBRARIAN`), with manual host/port/token fallback persisted to `SMTE-Booth/booth_config.json` (`core/network/booth_config.py`) and optional env overrides (`BOOTH_SERVER_HOST`, `BOOTH_SERVER_PORT`, `BOOTH_SERVER_TOKEN`).
-- **Auto-Rediscovery Across Boot Order & DHCP Changes**: `BoothAdapter(..., auto_discover=True)` automatically probes `discover_librarian(timeout=0.4)` inside `getConnectionStatus()` whenever the saved Librarian host is unreachable; if a healthy server responds, it swaps the client and persists the updated `{host, port}` (preserving `token`) to `booth_config.json`. In `Main.qml`, `lanReconnectTimer` (`interval: 5000`) polls `refreshConnectionStatus()` **only** while `mode === "lan" && !connected && !lanSettingsDialog.visible`.
-- Monthly student `.xlsx` imports and catalog updates in `librarian_management_app` are immediately live on the Booth kiosk without file copying or sync.
-- `BoothAdapter` preserves its legacy `BoothAdapter(conn)` mode alongside `BoothAdapter(client=BoothLanClient(...), config_path=...)` so unit and UI tests continue to run offline (with `auto_discover=False` or mocked discovery for deterministic tests).
+Lightweight self-service kiosk for library entrance stations where students identify themselves, search the catalog, and check out or return books over LAN against [[wiki/apps/librarian-management-app|Librarian Management]].
 
 ---
 
-## 2. Directory Structure
+## 1. Directory Structure
 ```
 apps/booth_app/
-├── main.py
+├── main.py                       # Entrypoint (SMTE-Booth), no local DB, config + env overrides
 ├── adapters/
-│   └── booth_adapter.py     # Supports LAN client mode, legacy SQLite conn mode & SettingsAdapterMixin
+│   └── booth_adapter.py          # Dual-mode BoothAdapter (LAN BoothLanClient or local SQLite conn)
 └── qml/
-    ├── BookSearchView.qml    # Self-service book search, category filter, shelf locator & availability
-    ├── LanSettingsDialog.qml # Modal dialog for host/port/token & auto-discover
-    └── Main.qml              # StackLayout (kiosk home, SettingsView, BookSearchView), LAN status bar & reconnect timer
+    ├── Main.qml                  # 3-page StackLayout (kioskHomePage, boothSettingsPage, BookSearchView)
+    ├── BookSearchView.qml        # Self-service book search, category filter & shelf locator
+    └── LanSettingsDialog.qml     # Modal host/port/token & UDP auto-discover dialog
 ```
 
 ---
 
-## 3. UI & Interaction Flow
-
-```
-[ Startup: Load booth_config.json -> Auto-discover UDP if host empty -> BoothLanClient ]
-             │
-             ├──> [ ⚙️ ตั้งค่าระบบ (btnOpenBoothSettings) -> kioskStack[1]: SettingsView + SettingsLanClientCard ]
-             ├──> [ 🔍 ค้นหาหนังสือ (btnOpenBookSearch) -> kioskStack[2]: BookSearchView (GET /api/categories, /api/books) ]
-             │
-             ▼ (kioskStack[0]: Kiosk Home)
-[ Step 1: Scan Student ID Card ]
-             │
-             ▼
-[ Validate Active Status & Fines (via LAN /api/students) ] ──> If Blocked / Disposed ──> [ Show Red Warning Toast ]
-             │
-             ▼ (Success: Show Student Name & Active Loans)
-[ Step 2: Scan Book Barcode ]
-             │
-             ├──────────────────────────┐
-             ▼                          ▼
-     [ Click Checkout ]          [ Click Return ]
-             │                          │
-             ▼                          ▼
-   [ POST /api/checkout ]      [ POST /api/return ]
-```
+## 2. Startup & Dual-Mode Architecture
+1. `main.py` initializes `setup_app_logging("SMTE-Booth")` ([[wiki/architecture/logging-and-diagnostics|Logging & Diagnostics]]) with no local SQLite file.
+2. `resolve_booth_lan_config(config_path, discover=is_cli)` loads `SMTE-Booth/booth_config.json`, applies env overrides (`BOOTH_SERVER_HOST`, `BOOTH_SERVER_PORT`, `BOOTH_SERVER_TOKEN`), and runs `discover_librarian()` **only when `discover=is_cli` and `host` is empty**.
+3. Instantiates `BoothLanClient` → `BoothAdapter(client=client, config_path=config_path)` and binds it as QML context property `"boothAdapter"`.
+4. **Dual-mode `BoothAdapter`**:
+   - **LAN mode** (`client` passed — production entrypoint): delegates all operations to `BoothLanClient` HTTP/1.1 keep-alive endpoints (see [[wiki/architecture/lan-protocol|LAN Protocol]]).
+   - **Local SQLite mode** (`conn` passed — tests/legacy): instantiates local `CatalogService`, `StudentService`, and `LoanService` directly.
+5. **Auto-rediscovery**: Inside `getConnectionStatus()`, if `client.health()` fails and `auto_discover=True`, `_try_rediscover()` probes `discover_librarian(timeout=0.4)`, verifies the candidate server with `probe.health()`, swaps `self.client`, and persists `{host, port, token}` to `booth_config.json`.
+6. Closes `adapter.close()` in `finally`.
 
 ---
 
-## 4. Key Adapter Slots & ObjectNames (for Testing & Automation)
-- **LAN Slots (`BoothAdapter`)**: `getConnectionStatus()`, `configureConnection(host, port, token)`, `discoverServer()`.
-- **Book Search Slots (`BoothAdapter`)**: `listCategories()` (JSON array of sorted `{category_id, name}` via `GET /api/categories` or local `CatalogService.list_categories()`), `searchBooks(query, category_id=0, limit=50, offset=0)` (JSON array of sanitized book records including `shelf_location`, `category_name`, `available_copies`, `total_copies` via `GET /api/books` or local `CatalogService.search()`; `category_id <= 0` searches all categories and `BoothLanServer` safely clamps/parses invalid query params).
-- **Settings & Diagnostics Slots (`BoothAdapter` via `SettingsAdapterMixin`, `log_app_name = "SMTE-Booth"`)**: `loadSettings()`, `saveSettings(fontFamily, fontSize, uiScale)`, `resetSettings()`, `setAppFont(family, pixelSize)` backed by `SettingsService`, plus diagnostic slots `getLogInfo()`, `getSystemLogs(maxLines=200, errorsOnly=False)`, and `openLogFolder()` backed by `core/shared/log_diagnostics.py` (revealing `settingsDiagnosticsCard` inside `boothSettingsView`).
-- **Crash, Qt/QML & Adapter Logging**: `apps/booth_app/main.py` initializes `setup_app_logging("SMTE-Booth")` (rotating `app.log`, `crash.log` via `faulthandler`, `sys.excepthook` / `threading.excepthook` on `smte.crash`, and `sys.stderr is None` frozen-mode safety via `core/shared/app_logging.py` & `core/shared/crash_hooks.py`) and wires `install_qt_logging(engine)` (`qInstallMessageHandler` + `QQmlEngine.warnings` -> `smte.qt`); `main.py` and `BoothAdapter` log fatal startup errors, LAN discovery/health failures, and DB check exceptions to `smte.booth`.
-- **Qt `@Slot` Crash Guards (`core/shared/result_guards.py`)**: All **11** `@Slot` methods on `BoothAdapter` (`logger_name="smte.booth"`) and **7** inherited `@Slot` methods on `SettingsAdapterMixin` (`logger_name="smte.adapter"`) are guarded directly beneath `@Slot(...)` with `@safe_slot_result`, `@safe_slot_list`, `@safe_slot_dict`, or `@safe_slot_bool` so QML never receives silent crash `undefined` or unhandled C++/Qt exceptions (verified by `inspect_qt_slot_safety(BoothAdapter)` in `tests/test_adapter_crash_guards.py`).
-- **Librarian Host Slot (`LibrarianAdminAdapter`)**: `getLanServerInfo()` returning `{"running", "ip", "port", "token"}`.
-- `kioskStack`: Root `StackLayout` switching between Kiosk Home (`currentIndex: 0`), Booth System Settings (`currentIndex: 1`), and Self-Service Book Search (`currentIndex: 2`).
-- `lanStatusBanner`: Top status banner showing LAN connection state (`connected`, `host`, `port`), Book Search trigger (`btnOpenBookSearch`), modal settings trigger (`btnLanSettings`), and System Settings trigger (`btnOpenBoothSettings`).
-- `boothSettingsView` (`SettingsView` with `showLanClientCard: true`, `targetWindow: boothWindow`): Embedded visual settings and Connect/Switch Server card (`SettingsLanClientCard`), paired with `btnBackToKiosk` to return to `kioskStack` index `0` and refresh connection status + DB emptiness.
-- `boothBookSearchView` (`BookSearchView.qml`): Self-service book search and shelf locator screen at `kioskStack` index `2`, featuring `btnBackFromBookSearch`, `boothBookSearchInput` (`StyledSearchField`), `boothCategoryFilter` (`StyledComboBox` backed by `boothCategoryFilterModel` prepending `"ทุกหมวดหมู่"`), `btnBoothSearchBooks`, `boothBookSearchStatus`, and `boothBookResultsList` (backed by `bookResultsModel` with dynamic card heights, `Typography.applyToItem`, fallback labels `"ไม่ระบุหมวดหมู่"` / `"ไม่ระบุชั้นวาง"`, and available vs. borrowed-out copy badges).
-- `lanReconnectTimer`: Background `Timer` (`interval: 5000`) polling `refreshConnectionStatus()` while `mode === "lan" && !connected && !lanSettingsDialog.visible`.
-- `lanSettingsDialog` (`LanSettingsDialog.qml`): Modal connection settings dialog (`lanHostInput`, `lanPortInput`, `lanTokenInput`, `btnAutoDiscover`, `discoverStatusLabel`).
-- `emptyDbWarningBanner`: Warning displayed if database has zero students or books.
-- `studentIdInput`: `StyledSearchField` for barcode scanner or keypad entry.
-- `btnIdentify`: Button to lookup student.
-- `studentStatusMsg`: Status label displaying student name, grade/room, or warning messages.
-- `bookBarcodeInput`: `StyledSearchField` for book barcode scans.
-- `btnCheckout`: Triggers loan checkout.
-- `btnReturn`: Triggers book return.
-- `feedbackBanner`: `ActionFeedbackBanner` displaying operation result.
-- `btnLogout`: Resets the kiosk state for the next student.
+## 3. UI Hierarchy & Adapter Wiring
+
+```
+ApplicationWindow (boothWindow)
+├── StackLayout (kioskStack)
+│   ├── [0] kioskHomePage
+│   │   ├── lanStatusBanner (btnOpenBookSearch, btnLanSettings, btnOpenBoothSettings)
+│   │   ├── emptyDbWarningBanner (isDatabaseEmpty)
+│   │   ├── Student Card (studentIdInput, btnIdentify -> searchStudents)
+│   │   ├── Book Scan Card (bookBarcodeInput, btnCheckout -> checkout, btnReturn -> returnByBarcode)
+│   │   └── feedbackBanner (ActionFeedbackBanner) + btnLogout
+│   ├── [1] boothSettingsPage (btnBackToKiosk + SettingsView { showLanClientCard: true })
+│   │   └── SettingsLanClientCard (getConnectionStatus, discoverServer, configureConnection)
+│   └── [2] BookSearchView (boothBookSearchView: listCategories, searchBooks)
+├── LanSettingsDialog (lanSettingsDialog: discoverServer, configureConnection)
+└── Timer (lanReconnectTimer, 5000ms: active when mode==="lan" && !connected && !lanSettingsDialog.visible)
+```
+
+- **`BookSearchView.qml`**: Category filter (`StyledComboBox` prepending `"ทุกหมวดหมู่"`), `StyledSearchField`, paginated `ListView` (`pageSize=50`, `"โหลดเพิ่ม"` footer calling `searchBooks(query, category_id, pageSize+1, offset)`), availability badges, shelf location badges, and `Typography.applyToItem`.
+- **`SettingsView` integration**: Mounted with `showLanClientCard: true`, exposing `SettingsLanClientCard`, typography controls, and `settingsDiagnosticsCard` (`getLogInfo`, `openLogFolder`).
+
+---
+
+## 4. Adapter Slots & Crash Guards (`BoothAdapter`)
+- **No `@Property` declarations**; all responses return JSON strings sanitized via `_sanitize_for_qml`.
+- Inherits `SettingsAdapterMixin` (`log_app_name = "SMTE-Booth"`): **11** own `@Slot`s (`logger_name="smte.booth"`) + **7** mixin `@Slot`s (`logger_name="smte.adapter"`), all guarded with `@safe_slot_*` (verified in `tests/test_adapter_crash_guards.py`).
+  - **LAN & Config**: `getConnectionStatus()`, `configureConnection(host, port, token)`, `discoverServer()`.
+  - **Kiosk & Search**: `isDatabaseEmpty()`, `searchStudents(query)`, `listCategories()`, `searchBooks(query, category_id=0, limit=50, offset=0)` (limit clamped `1..200`), `getCopyByBarcode(barcode)`, `checkout(student_id, barcode)`, `returnBook(loan_id)`, `returnByBarcode(barcode)`.
+
+---
+
+## Known Caveats / Code Drift
+- **GUI startup skips UDP auto-discovery**: `main.py:106` calls `resolve_booth_lan_config(config_path, discover=is_cli)`. On first GUI launch with empty `booth_config.json`, startup does not broadcast UDP discovery; the UI relies on `_try_rediscover()` inside `getConnectionStatus()` (when `auto_discover=True`) or manual discovery via `LanSettingsDialog` / `SettingsLanClientCard`.
+- **Unused QML slots**: `getCopyByBarcode` and `returnBook` are implemented on `BoothAdapter` (and tested) but never invoked from any Booth QML file (kiosk returns by barcode via `returnByBarcode`).
+- **Dual discovery UI**: LAN connection settings can be edited in both `LanSettingsDialog` (modal from home banner) and `SettingsLanClientCard` (embedded in `boothSettingsPage`), invoking the same `discoverServer` / `configureConnection` slots.
+
+## Related Pages
+- [[wiki/index|Wiki Index]]
+- [[wiki/apps/common-qml|Common QML Library]]
+- [[wiki/apps/librarian-management-app|Librarian Management App]]
+- [[wiki/architecture/lan-protocol|LAN Protocol]]
+- [[wiki/services/library-services|Library Services]]
+- [[wiki/architecture/logging-and-diagnostics|Logging & Diagnostics]]
+- [[wiki/architecture/result-type|Result Type & Crash Guards]]
+- [[wiki/glossary|Domain Glossary]]

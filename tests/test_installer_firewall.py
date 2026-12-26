@@ -278,7 +278,6 @@ def test_apply_app_icon_and_entrypoints(monkeypatch):
 
     apply_app_icon(fake, "boothapp")
     assert fake.icon is not None and not fake.icon.isNull()
-    assert qapp is not None
 
     for rel, stem in [
         ("apps/booth_app/main.py", "boothapp"),
@@ -299,11 +298,12 @@ def test_ci_yml_triggers_and_has_no_release_publishing():
     assert "pull_request:" in yml
 
     # Test-only CI must never publish releases or request write permissions
-    assert "gh release" not in yml
-    assert "action-gh-release" not in yml
-    assert "publish-release" not in yml
-    assert "contents: write" not in yml
-    assert "tags:" not in yml
+    non_comment = "\n".join(line for line in yml.splitlines() if not line.lstrip().startswith("#"))
+    assert "gh release" not in non_comment
+    assert "action-gh-release" not in non_comment
+    assert "publish-release" not in non_comment
+    assert "contents: write" not in non_comment
+    assert "tags:" not in non_comment
 
 
 def test_ci_yml_contains_test_and_platform_build_jobs():

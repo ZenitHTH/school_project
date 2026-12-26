@@ -24,7 +24,7 @@ from data.db import get_connection
 from data.migrate import apply_migrations
 from data.repositories import book_repo, log_repo, student_repo
 from data.sync.apply import apply_sync
-from data.sync.diff import compute_diff, load_snapshot_data
+from data.sync.diff import load_snapshot_data
 
 
 def _make_seeded_db():
@@ -62,10 +62,9 @@ def test_snapshot_rejects_malicious_views_and_triggers(tmp_path):
 
     local_conn = _make_seeded_db()
     try:
-        res_diff = compute_diff(evil_view_snap, local_conn)
-        assert res_diff.ok is False
         res_apply = apply_sync(evil_view_snap, local_conn)
         assert res_apply.ok is False
+        assert "unsafe snapshot schema" in (res_apply.error or "").lower()
     finally:
         local_conn.close()
 
@@ -86,6 +85,7 @@ def test_snapshot_rejects_malicious_views_and_triggers(tmp_path):
     # 3. validate_sqlite_file rejects VIEW disguised as students table
     res_val = validate_sqlite_file(evil_view_snap)
     assert res_val.ok is False
+    assert "table" in (res_val.error or "").lower() or "unsafe" in (res_val.error or "").lower()
 
 
 def test_lan_server_rejects_oversized_content_length_with_413():
@@ -272,10 +272,16 @@ def test_like_wildcards_are_escaped_in_search_and_logs():
         # '%' and '_' must not act as wildcards matching 'เด็กชายทดสอบ ระบบ'
         assert student_repo.search_students(conn, query="%") == []
         assert student_repo.search_students(conn, query="__") == []
+        assert student_repo.search_students(conn, query="%%%") == []
+        assert student_repo.search_students(conn, query='ทดสอบ"ระบบ') == []
+        assert student_repo.search_students(conn, query="\\") == []
 
         book_repo.add_book(conn, title="Normal Book", author="Author")
         assert book_repo.search_books(conn, query="%") == []
         assert book_repo.search_books(conn, query="__") == []
+        assert book_repo.search_books(conn, query="%%%") == []
+        assert book_repo.search_books(conn, query='Normal"Book') == []
+        assert book_repo.search_books(conn, query="\\") == []
 
         record_activity(conn, action="test.act", entity_type="book", entity_id=1, detail="100% genuine")
         record_activity(conn, action="test.act", entity_type="book", entity_id=2, detail="other entry")
