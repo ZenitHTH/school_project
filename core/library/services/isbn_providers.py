@@ -149,29 +149,8 @@ def is_arabic_isbn(raw: str) -> bool:
     return len(clean) == 10 and all(c in "0123456789" for c in clean[:9]) and clean[9] in "Xx"
 
 
-def _fetch_json(url: str, timeout: float = 5.0, extra_headers: Optional[dict] = None) -> dict:
-    """Fetch JSON from URL with User-Agent header and default SSL context."""
-    headers = {"User-Agent": USER_AGENT}
-    if extra_headers:
-        headers.update(extra_headers)
-    req = urllib.request.Request(url, headers=headers)
-    t0 = time.monotonic()
-    try:
-        with _open_url(req, timeout=timeout) as resp:
-            charset = resp.headers.get_content_charset() or "utf-8"
-            data = json.loads(_read_capped(resp).decode(charset, errors="replace"))
-    except Exception as exc:
-        logger.warning(
-            "http GET %s failed after %.2fs (timeout=%.1fs): %s: %s",
-            url, time.monotonic() - t0, timeout, type(exc).__name__, exc,
-        )
-        raise
-    logger.debug("http GET %s -> %s in %.2fs", url, getattr(resp, "status", "?"), time.monotonic() - t0)
-    return data
-
-
-def _fetch_text(url: str, timeout: float = 5.0, extra_headers: Optional[dict] = None) -> Optional[str]:
-    """Fetch HTML/text from URL with the standard User-Agent; returns decoded body or None on failure."""
+def _http_get_text(url: str, timeout: float = 5.0, extra_headers: Optional[dict] = None) -> str:
+    """Fetch decoded response body from URL with standard User-Agent and SSL context."""
     headers = {"User-Agent": USER_AGENT}
     if extra_headers:
         headers.update(extra_headers)
@@ -186,9 +165,50 @@ def _fetch_text(url: str, timeout: float = 5.0, extra_headers: Optional[dict] = 
             "http GET %s failed after %.2fs (timeout=%.1fs): %s: %s",
             url, time.monotonic() - t0, timeout, type(exc).__name__, exc,
         )
-        return None
-    logger.debug("http GET %s -> text in %.2fs", url, time.monotonic() - t0)
+        raise
+    logger.debug("http GET %s -> %s in %.2fs", url, getattr(resp, "status", "?"), time.monotonic() - t0)
     return body
+
+
+def _fetch_with_retry(
+    fetch_fn: Any,
+    label: str,
+    url: str,
+    timeout: float,
+    extra_headers: dict,
+    failure_result: Any = None,
+) -> Any:
+    """Call fetch_fn(url, timeout=..., extra_headers=...) with one 0.5s retry on failure."""
+    for attempt in range(2):
+        try:
+            result = fetch_fn(url, timeout=timeout, extra_headers=extra_headers)
+            if result is not failure_result:
+                return result
+            if attempt == 0:
+                logger.warning("%s %s failed (attempt 1) — retrying in 0.5s", label, url)
+                time.sleep(0.5)
+            else:
+                logger.warning("%s %s failed (attempt 2)", label, url)
+        except Exception as exc:
+            if attempt == 0:
+                logger.warning("%s %s failed (attempt 1): %s: %s — retrying in 0.5s", label, url, type(exc).__name__, exc)
+                time.sleep(0.5)
+            else:
+                logger.warning("%s %s failed (attempt 2): %s: %s", label, url, type(exc).__name__, exc)
+    return failure_result
+
+
+def _fetch_json(url: str, timeout: float = 5.0, extra_headers: Optional[dict] = None) -> dict:
+    """Fetch JSON from URL with User-Agent header and default SSL context."""
+    return json.loads(_http_get_text(url, timeout=timeout, extra_headers=extra_headers))
+
+
+def _fetch_text(url: str, timeout: float = 5.0, extra_headers: Optional[dict] = None) -> Optional[str]:
+    """Fetch HTML/text from URL with the standard User-Agent; returns decoded body or None on failure."""
+    try:
+        return _http_get_text(url, timeout=timeout, extra_headers=extra_headers)
+    except Exception:
+        return None
 
 
 def _clean_primo_field(val: str) -> str:
@@ -284,16 +304,7 @@ def _fetch_chulabook(isbn: str, timeout: float) -> Optional[Dict[str, str]]:
     step = min(timeout, 5.0)
 
     def _get(url: str) -> Optional[dict]:
-        for attempt in range(2):
-            try:
-                return _fetch_json(url, timeout=step, extra_headers=CHULABOOK_HEADERS)
-            except Exception as exc:
-                if attempt == 0:
-                    logger.warning("chulabook %s failed (attempt 1): %s: %s — retrying in 0.5s", url, type(exc).__name__, exc)
-                    time.sleep(0.5)
-                else:
-                    logger.warning("chulabook %s failed (attempt 2): %s: %s", url, type(exc).__name__, exc)
-        return None
+        return _fetch_with_retry(_fetch_json, "chulabook", url, step, CHULABOOK_HEADERS)
 
     try:
         q_isbn = urllib.parse.quote(str(isbn), safe="")
@@ -402,16 +413,7 @@ def _fetch_nain(isbn: str, timeout: float) -> Optional[Dict[str, str]]:
     step = min(timeout, 5.0)
 
     def _get(url: str) -> Optional[str]:
-        for attempt in range(2):
-            body = _fetch_text(url, timeout=step, extra_headers=NAIIN_HEADERS)
-            if body is not None:
-                return body
-            if attempt == 0:
-                logger.warning("nain GET %s failed (attempt 1) — retrying in 0.5s", url)
-                time.sleep(0.5)
-            else:
-                logger.warning("nain GET %s failed (attempt 2)", url)
-        return None
+        return _fetch_with_retry(_fetch_text, "nain GET", url, step, NAIIN_HEADERS)
 
     try:
         page = _get(f"{NAIIN_BASE}/search-result?title={urllib.parse.quote(isbn)}")

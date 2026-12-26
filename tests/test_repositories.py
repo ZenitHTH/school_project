@@ -329,7 +329,6 @@ def test_student_repo_selects_latest_enrollment_by_term_not_insert_id(repo_db):
     assert student_repo.search_students(repo_db, query="", grade_level="ม.1", room=1) == []
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: book_repo.update_book skips _validate_new_isbn uniqueness check")
 def test_update_book_rejects_duplicate_active_isbn(repo_db):
     book_repo.add_book(repo_db, title="Book A", isbn="978-0-11-000001-1")
     b2 = book_repo.add_book(repo_db, title="Book B", isbn="978-0-22-000002-2")
@@ -337,7 +336,6 @@ def test_update_book_rejects_duplicate_active_isbn(repo_db):
         book_repo.update_book(repo_db, b2, title="Book B", isbn="9780110000011")
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: book_repo.get_copy_by_barcode ISBN fallback omits b.active = 1")
 def test_get_copy_by_barcode_isbn_fallback_excludes_retired_book(repo_db):
     bid = book_repo.add_book(repo_db, title="Retired Book", isbn="978-0-33-000003-3")
     cids = book_repo.add_copies(repo_db, bid, ["RET-01"])
@@ -349,7 +347,6 @@ def test_get_copy_by_barcode_isbn_fallback_excludes_retired_book(repo_db):
     assert book_repo.get_copy_by_barcode(repo_db, "9780330000033") is None
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: student_repo.change_student_id logs phantom audit row for missing old_id")
 def test_change_student_id_rejects_nonexistent_old_id(repo_db):
     with pytest.raises(ValueError):
         student_repo.change_student_id(repo_db, old_id=999999, new_id=888888, reason="ghost")

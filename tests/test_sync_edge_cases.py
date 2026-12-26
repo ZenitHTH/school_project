@@ -57,7 +57,6 @@ def test_diff_detects_room_change_after_classroom_transfer(two_db_env):
     assert changed[0]["changes"]["room"] == {"old": 1, "new": 3}
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: data/sync/diff.py orders latest enrollment by max(id) instead of (academic_year DESC, semester DESC, id DESC)")
 def test_diff_selects_latest_enrollment_by_term_not_insert_id(two_db_env):
     s_conn = two_db_env["s"]
     l_conn = two_db_env["l"]
@@ -156,7 +155,6 @@ def test_apply_sync_empty_student_snapshot_clears_enrollments(two_db_env):
     assert cur.fetchone()[0] == 0
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: export_snapshot drops seq_no & historical enrollments, and apply_sync wipes local enrollments")
 def test_apply_sync_preserves_historical_enrollments_and_seq_no(two_db_env):
     s_conn = two_db_env["s"]
     l_conn = two_db_env["l"]

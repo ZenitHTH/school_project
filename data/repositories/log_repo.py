@@ -1,5 +1,6 @@
 import sqlite3
 from typing import Any, List, Optional
+from data.repositories._sql_utils import escape_like
 
 
 def get_activity_logs(
@@ -28,7 +29,7 @@ def get_activity_logs(
         params.append(action)
 
     if query:
-        escaped_q = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        escaped_q = escape_like(query.strip())
         conditions.append("detail LIKE ? ESCAPE '\\'")
         params.append(f"%{escaped_q}%")
 

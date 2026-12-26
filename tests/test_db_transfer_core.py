@@ -154,7 +154,6 @@ def test_manifest_checksum_is_order_independent_for_table_keys():
     assert verify_manifest(m, "students", {"a": [(1,)]}).is_err()
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: sqlite_io.py:135 trusts manifest row_counts keys instead of verifying all required_tables")
 def test_read_sqlite_bundle_rejects_manifest_omitting_required_table(tmp_path):
     out = tmp_path / "partial_manifest.sqlite"
     schemas = {
@@ -170,7 +169,6 @@ def test_read_sqlite_bundle_rejects_manifest_omitting_required_table(tmp_path):
     assert res.is_err()
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: xlsx_io.py:50 only caps xl/workbook.xml, not sheet*.xml uncompressed size")
 def test_read_xlsx_bundle_rejects_sheet_xml_zip_bomb(tmp_path):
     bomb = tmp_path / "sheet_bomb.xlsx"
     with zipfile.ZipFile(bomb, "w", compression=zipfile.ZIP_DEFLATED) as z:

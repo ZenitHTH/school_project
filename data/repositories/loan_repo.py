@@ -1,4 +1,3 @@
-import datetime
 import sqlite3
 from typing import List, Optional
 from core.shared.log_service import record_activity
@@ -98,7 +97,7 @@ def get_renewal_count(conn: sqlite3.Connection, loan_id: int) -> int:
     cur = conn.cursor()
     cur.execute(
         "SELECT COUNT(*) FROM activity_log WHERE action = 'loan.renew' AND entity_type = 'loan' AND entity_id = ?",
-        (loan_id,),
+        (str(loan_id),),
     )
     return cur.fetchone()[0]
 

@@ -117,7 +117,6 @@ def test_pin_verification_and_lockout(temp_db):
 
 
 @pytest.mark.skipif(SQLCIPHER_AVAILABLE, reason="Stdlib sqlite3 .pin_hash fallback only")
-@pytest.mark.xfail(strict=True, reason="Prod bug: data/db.py:127 silently re-mints .pin_hash on existing DB if sidecar deleted")
 def test_stdlib_fallback_rejects_deleted_pin_hash_sidecar(temp_db):
     conn = get_connection(temp_db, pin="654321")
     conn.execute("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)")

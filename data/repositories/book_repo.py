@@ -2,6 +2,7 @@ import datetime
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 from core.shared.log_service import record_activity
+from data.repositories._sql_utils import escape_like as _escape_like
 
 
 def list_categories(conn: sqlite3.Connection) -> List[sqlite3.Row]:
@@ -75,14 +76,27 @@ def get_active_book_by_isbn(conn: sqlite3.Connection, isbn: Optional[str]) -> Op
     return conn.execute(sql, (clean,)).fetchone()
 
 
-def _validate_new_isbn(conn: sqlite3.Connection, isbn: Optional[str]) -> Optional[str]:
-    """Ensure ISBN does not collide with an active book."""
+def _validate_new_isbn(
+    conn: sqlite3.Connection,
+    isbn: Optional[str],
+    exclude_book_id: Optional[int] = None,
+) -> Optional[str]:
+    """Ensure ISBN does not collide with an active book (optionally excluding exclude_book_id)."""
     if not isbn or not str(isbn).strip():
         return None
     clean = str(isbn).strip()
-    if get_active_book_by_isbn(conn, clean):
+    existing = get_active_book_by_isbn(conn, clean)
+    if existing and (exclude_book_id is None or existing["book_id"] != exclude_book_id):
         raise ValueError("Active book with this ISBN already exists")
     return clean
+
+
+def _resolve_category_name(conn: sqlite3.Connection, category_id: Optional[int]) -> Optional[str]:
+    """Return textual category name for category_id to keep legacy books.category synchronized."""
+    if category_id is None:
+        return None
+    row = conn.execute("SELECT name FROM categories WHERE category_id = ?", (category_id,)).fetchone()
+    return row[0] if row else None
 
 
 def _insert_book_row(
@@ -139,15 +153,17 @@ def update_book(
     shelf_location: Optional[str] = None,
     actor: Optional[str] = None,
 ) -> None:
-    """Update metadata for an existing book."""
+    """Update metadata for an existing book, enforcing active ISBN uniqueness and syncing category text."""
+    clean_isbn = _validate_new_isbn(conn, isbn, exclude_book_id=book_id)
+    cat_name = _resolve_category_name(conn, category_id)
     with conn:
         conn.execute(
             """
             UPDATE books
-            SET title = ?, isbn = ?, author = ?, publisher = ?, category_id = ?, shelf_location = ?
+            SET title = ?, isbn = ?, author = ?, publisher = ?, category_id = ?, category = ?, shelf_location = ?
             WHERE book_id = ?
             """,
-            (title, isbn, author, publisher, category_id, shelf_location, book_id),
+            (title, clean_isbn, author, publisher, category_id, cat_name, shelf_location, book_id),
         )
         record_activity(
             conn,
@@ -262,11 +278,6 @@ def get_book(conn: sqlite3.Connection, book_id: int) -> Optional[sqlite3.Row]:
         WHERE b.book_id = ?
     """
     return conn.execute(sql, (book_id,)).fetchone()
-
-
-def _escape_like(val: str) -> str:
-    """Escape SQL LIKE wildcards and escape char."""
-    return val.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _build_book_query_clause(clean_query: str) -> Tuple[str, List[Any]]:
@@ -480,7 +491,7 @@ def mark_copy(
     reason: Optional[str] = None,
     actor: Optional[str] = None,
 ) -> None:
-    """Change status of a copy (available, on_loan, lost, damaged, retired) and log to book_copy_status_log."""
+    """Change status of a copy (available, on_loan, lost, damaged, retired, disposed) and log to book_copy_status_log."""
     now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     with conn:
         cur = conn.cursor()
@@ -546,13 +557,14 @@ def get_copy_by_barcode(conn: sqlite3.Connection, barcode: str) -> Optional[sqli
     if row:
         return row
 
-    # 3. ISBN fallback (find available copy first, or first copy)
+    # 3. ISBN fallback (active books only; prefer available copy first)
     norm_isbn = clean.replace("-", "").replace(" ", "").upper()
     sql_isbn = """
         SELECT bc.*, b.title, b.author, b.isbn, b.active
         FROM book_copies bc
         JOIN books b ON b.book_id = bc.book_id
-        WHERE UPPER(REPLACE(REPLACE(b.isbn, '-', ''), ' ', '')) = ?
+        WHERE b.active = 1
+          AND UPPER(REPLACE(REPLACE(b.isbn, '-', ''), ' ', '')) = ?
         ORDER BY CASE WHEN bc.status = 'available' THEN 0 ELSE 1 END, bc.copy_id ASC
         LIMIT 1
     """

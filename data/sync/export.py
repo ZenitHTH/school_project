@@ -1,9 +1,22 @@
 import datetime
 import os
 import sqlite3
+import tempfile
 from typing import Optional
 from core.shared.result import Result
 from core.shared.log_service import record_activity
+
+
+def _validate_export_path(output_path: str) -> str:
+    if not output_path or "\x00" in output_path:
+        raise ValueError("Invalid snapshot output path")
+    if os.path.islink(output_path) or os.path.isdir(output_path):
+        raise ValueError("Snapshot output path cannot be a directory or symlink")
+    abs_path = os.path.abspath(output_path)
+    parent = os.path.dirname(abs_path)
+    if not os.path.isdir(parent):
+        raise FileNotFoundError(f"Destination directory does not exist: {parent}")
+    return abs_path
 
 
 def export_snapshot(
@@ -12,15 +25,17 @@ def export_snapshot(
     actor: Optional[str] = None,
 ) -> Result:
     """
-    Export minimal student snapshot file (students, active enrollments, id changes)
+    Atomically export student snapshot file (students, enrollments with seq_no, id changes)
     from Student Management to be shared via LINE chat.
     """
     out_conn = None
+    tmp_path = ""
     try:
-        if os.path.exists(output_path):
-            os.remove(output_path)
+        abs_path = _validate_export_path(output_path)
+        fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(abs_path), prefix=".tmp_snapshot_", suffix=".sqlite")
+        os.close(fd)
 
-        out_conn = sqlite3.connect(output_path)
+        out_conn = sqlite3.connect(tmp_path)
         out_cur = out_conn.cursor()
 
         # Create destination tables
@@ -47,7 +62,8 @@ def export_snapshot(
                 semester      INTEGER,
                 grade_level   TEXT NOT NULL,
                 room          INTEGER NOT NULL,
-                track         TEXT
+                track         TEXT,
+                seq_no        INTEGER
             );
             """
         )
@@ -83,24 +99,17 @@ def export_snapshot(
             [tuple(s) for s in students],
         )
 
-        # Copy current enrollments (latest by academic_year, semester, id)
+        # Copy all enrollments (including historical terms and seq_no) ordered newest term first
         src_cur.execute(
             """
-            SELECT id, student_id, academic_year, semester, grade_level, room, track
-            FROM (
-                SELECT id, student_id, academic_year, semester, grade_level, room, track,
-                       ROW_NUMBER() OVER (
-                           PARTITION BY student_id
-                           ORDER BY academic_year DESC, semester DESC, id DESC
-                       ) AS rn
-                FROM enrollments
-            )
-            WHERE rn = 1
+            SELECT id, student_id, academic_year, semester, grade_level, room, track, seq_no
+            FROM enrollments
+            ORDER BY academic_year DESC, semester DESC, id DESC
             """
         )
         enrollments = src_cur.fetchall()
         out_cur.executemany(
-            "INSERT INTO enrollments VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO enrollments VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             [tuple(e) for e in enrollments],
         )
 
@@ -119,15 +128,20 @@ def export_snapshot(
         )
 
         out_conn.commit()
+        out_conn.close()
+        out_conn = None
+        os.replace(tmp_path, abs_path)
+        tmp_path = ""
 
-        record_activity(
-            conn,
-            action="sync.export",
-            entity_type="system",
-            entity_id=0,
-            detail=f"Exported student snapshot with {len(students)} students to {os.path.basename(output_path)}",
-            actor=actor,
-        )
+        with conn:
+            record_activity(
+                conn,
+                action="sync.export",
+                entity_type="system",
+                entity_id=0,
+                detail=f"Exported student snapshot with {len(students)} students to {os.path.basename(output_path)}",
+                actor=actor,
+            )
 
         return Result.success({
             "output_path": output_path,
@@ -140,3 +154,8 @@ def export_snapshot(
     finally:
         if out_conn:
             out_conn.close()
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass

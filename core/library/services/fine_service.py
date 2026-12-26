@@ -1,10 +1,10 @@
 import datetime
 import sqlite3
-from typing import List, Optional
+from typing import Optional
 from core.shared.result import Result
 from core.shared.result_guards import catch_result
 from core.library.policy import DEFAULT_POLICY, LibraryPolicy
-from data.repositories import fine_repo
+from data.repositories import fine_repo, loan_repo
 
 
 class FineService:
@@ -41,6 +41,11 @@ class FineService:
         actor: Optional[str] = None,
     ) -> Result:
         """Assess lost book replacement fee."""
+        loan = loan_repo.get_loan(self.conn, loan_id)
+        if not loan:
+            return Result.fail(f"Loan {loan_id} not found")
+        if loan["status"] == "returned":
+            return Result.fail(f"Cannot assess lost book fee on already-returned loan {loan_id}")
         amount = custom_amount if custom_amount is not None else self.policy.lost_book_fee
         fine_id = fine_repo.create_fine(
             self.conn,

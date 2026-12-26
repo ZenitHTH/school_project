@@ -287,7 +287,6 @@ def test_reservation_and_fine_services(conn):
     assert fine_svc.get_unpaid_total(1001) > 0
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: FineService.assess_lost_book allows charging a lost-book fee on an already-returned loan")
 def test_fine_service_rejects_lost_book_on_returned_loan(conn):
     cat_svc = CatalogService(conn)
     loan_svc = LoanService(conn)

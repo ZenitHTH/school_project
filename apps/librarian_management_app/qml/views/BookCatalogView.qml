@@ -232,7 +232,7 @@ Rectangle {
         objectName: "chulabookDialog"
         visible: root.chulabookDialogOpen
         standardButtons: Dialog.NoButton
-        width: Math.min(560, parent ? parent.width - 32 : 560)
+        width: Math.min(560, root.width > 300 ? root.width - 32 : 560)
         title: "พบ " + root.chulabookBooks.length + " เล่มที่พบเฉพาะใน Chulabook"
         onClosed: root.chulabookDialogOpen = false
         ColumnLayout {

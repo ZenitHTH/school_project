@@ -15,6 +15,9 @@ class LibraryPolicy:
 
 DEFAULT_POLICY = LibraryPolicy()
 BARCODE_PREFIX = "SMTE"
+VALID_COPY_STATUSES = frozenset(
+    {"available", "on_loan", "lost", "damaged", "retired", "disposed"}
+)
 
 
 def format_barcode(book_id: int, seq: int) -> str:

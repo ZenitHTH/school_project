@@ -132,12 +132,20 @@ def read_sqlite_bundle(
         if schema_res.is_err():
             return Err(schema_res.error or "Invalid bundle schema")
         manifest = _read_manifest_dict(conn)
-        table_names = list(manifest.get("row_counts", {}).keys()) or list(required_tables)
+        row_counts = manifest.get("row_counts")
+        if not isinstance(row_counts, dict):
+            return Err("Bundle manifest missing valid row_counts")
+        table_names = list(row_counts.keys())
+        missing_manifest = [t for t in required_tables if t not in table_names]
+        if missing_manifest:
+            return Err(f"Bundle manifest missing required table(s): {', '.join(missing_manifest)}")
         dict_rows: dict[str, list[dict[str, Any]]] = {}
         tuple_rows: dict[str, list[tuple[Any, ...]]] = {}
         for tname in table_names:
             safe_name = _validate_identifier(tname)
             fetched = conn.execute(f'SELECT * FROM "{safe_name}"').fetchall()
+            if row_counts.get(tname) != len(fetched):
+                return Err(f"Row count mismatch for table '{safe_name}'")
             dict_rows[safe_name] = [dict(r) for r in fetched]
             tuple_rows[safe_name] = [tuple(r) for r in fetched]
         ver_res = verify_manifest(manifest, expected_domain, tuple_rows)

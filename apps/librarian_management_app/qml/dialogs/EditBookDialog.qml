@@ -7,8 +7,9 @@ import "../../../common_qml/Typography.js" as Typography
 StyledDialog {
     id: editDialog
     objectName: "editBookDialog"
-    title: ""
-    width: Math.min(620, parent ? parent.width - 32 : 600)
+    title: "แก้ไขข้อมูลหนังสือและจำนวนเล่ม"
+    width: Math.min(620, rootWindow ? rootWindow.width - 32 : 600)
+    transientParent: rootWindow ? rootWindow : null
     standardButtons: Dialog.NoButton
     padding: 0
 
@@ -69,14 +70,8 @@ StyledDialog {
         return target < editDialog.minAllowedCopies
     }
 
-    background: Rectangle {
-        color: "#ffffff"
-        radius: 12
-        border.color: "#cbd5e1"
-        border.width: 1
-    }
-
-    contentItem: ColumnLayout {
+    ColumnLayout {
+        anchors.fill: parent
         spacing: 0
 
         // Custom Header

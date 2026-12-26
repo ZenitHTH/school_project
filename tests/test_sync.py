@@ -156,7 +156,6 @@ def test_export_snapshot_selects_latest_enrollment_by_term_order(sync_env):
     assert (row["academic_year"], row["semester"], row["room"]) == (2026, 2, 4)
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: data/sync/export.py:123 calls record_activity without committing source conn")
 def test_export_snapshot_commits_sync_export_activity_log(tmp_path):
     db_path = str(tmp_path / "student_src.sqlite")
     snap_path = str(tmp_path / "snap_commit.sqlite")

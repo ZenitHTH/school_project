@@ -241,3 +241,22 @@ def test_unpaid_fines_threshold_cap_lost_fee_and_payment(library_env):
     assert lost_custom.ok is True and lost_custom.data["amount"] == 320.0
 
 
+def test_return_by_barcode(library_env):
+    loan_svc = library_env["loan"]
+    cat_svc = library_env["catalog"]
+    conn = library_env["conn"]
+
+    conn.execute("INSERT INTO students (student_id, full_name, status) VALUES (80, 'ผู้ยืม คืนบาร์โค้ด', 'active')")
+    conn.commit()
+    cat_svc.add_book(title="Book Barcode Return", barcodes=["RET-BC-01"])
+
+    assert loan_svc.return_by_barcode("").ok is False
+    assert loan_svc.return_by_barcode("MISSING-BC").ok is False
+    assert loan_svc.return_by_barcode("RET-BC-01").ok is False
+
+    co = loan_svc.checkout(student_id=80, barcode="RET-BC-01")
+    assert co.ok is True
+    ret = loan_svc.return_by_barcode("RET-BC-01", actor="Desk")
+    assert ret.ok is True and ret.data["loan_id"] == co.data["loan_id"]
+
+

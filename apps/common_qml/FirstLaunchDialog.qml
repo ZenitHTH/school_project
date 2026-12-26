@@ -7,7 +7,7 @@ StyledDialog {
     id: firstLaunchDialog
     objectName: "firstLaunchDialog"
     title: "🎉 เริ่มต้นใช้งานระบบ (First Launch Setup)"
-    width: parent ? Math.min(520, Math.max(300, parent.width - 32)) : 520
+    width: Math.min(520, transientParent ? Math.max(300, transientParent.width - 32) : 520)
     standardButtons: Dialog.NoButton
 
     property string bannerIcon: "🏫"

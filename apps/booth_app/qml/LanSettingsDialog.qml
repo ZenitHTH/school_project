@@ -8,7 +8,7 @@ StyledDialog {
     objectName: "lanSettingsDialog"
     title: "ตั้งค่าเซิร์ฟเวอร์ห้องสมุด (LAN)"
     standardButtons: Dialog.Ok | Dialog.Cancel
-    width: Math.min(480, parent ? parent.width - 40 : 440)
+    width: Math.min(480, transientParent ? transientParent.width - 40 : 440)
 
     property alias hostText: lanHostInput.text
     property alias portText: lanPortInput.text

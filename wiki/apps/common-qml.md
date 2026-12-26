@@ -44,10 +44,10 @@ The `apps/common_qml/` module (`qmldir`, 20 entries + `Theme.js` + `Typography.j
   - Regression-tested by `tests/test_ui_librarian.py::test_category_dropdown_renders_options`.
 
 ### 1.4 `StyledDialog.qml`
-- Shared `Dialog` root providing a rounded white card with hairline border (`Theme.js`), bold 16px header bound to `title`, and themed OK/Cancel footer (`StyledButton` Primary/Neutral).
-- Footer auto-hides when `standardButtons` omits Ok/Cancel (e.g. `Dialog.Close`, `Dialog.NoButton`).
-- Defaults: `modal: true`, `closePolicy: Popup.CloseOnEscape`, `anchors.centerIn: parent`, `padding: 16`.
-- Used by all in-app popups (native OS `FileDialog` is excluded).
+- Shared **real native movable OS `Window`** (`QtQuick.Window 2.15`, `flags: Qt.Dialog | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowCloseButtonHint`) replacing the former immovable overlay `QtQuick.Controls.Dialog`.
+- Scopes `modality: root.modal ? Qt.WindowModal : Qt.NonModal` to `transientParent`, uses native OS title bar for `title`, keeps the themed OK/Cancel footer (`dialogOkButton` / `dialogCancelButton`, auto-hidden for `Dialog.Close`/`Dialog.NoButton`), and auto-centers over `transientParent` / `Screen` on open with heights bounded to available screen height.
+- Preserves full Dialog API parity: `open()`, `close()`, `accept()`, `reject()` (hides + emits `closed()` before `accepted()`/`rejected()`), `opened`, `padding`/`*Padding`, `standardButtons`, `closePolicy`, `Escape` `Shortcut`, `onClosing`, `Component.onDestruction` hide cleanup, and `default property alias contentData: contentArea.data`.
+- Because `Window` has no `parent` Item, callers referencing container width must use `transientParent.width` or an explicit `id.width`. Used by all 16 in-app dialog call sites across 7 files (`FirstLaunchDialog`, `LanSettingsDialog`, `BookActionDialogs` ×4, `CategoryActionDialogs` ×3, `EditBookDialog`, `BookCatalogView`, `StudentActionDialogs` ×5).
 
 ### 1.5 `PaginationBar.qml`
 - Reusable pagination toolbar supporting first, previous, numbered pages, next, last, and summary text (`หน้า X จาก Y (N รายการ)`).

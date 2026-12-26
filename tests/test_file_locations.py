@@ -61,7 +61,6 @@ def test_backup_database_with_wal(tmp_path):
         conn.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: data/db.py:175 writes duplicate un-timestamped backups/<db>.salt")
 def test_backup_database_does_not_overwrite_shared_salt(tmp_path):
     db_file = tmp_path / "test.sqlite"
     conn = get_connection(str(db_file), pin="123456")

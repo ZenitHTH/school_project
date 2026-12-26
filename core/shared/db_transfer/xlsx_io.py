@@ -9,6 +9,7 @@ from core.shared.mock_qt import normalize_file_path
 from core.shared.result import Err, Ok, Result
 
 _MAX_WORKBOOK_XML_BYTES = 10 * 1024 * 1024
+_MAX_TOTAL_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
 _MAX_ROWS_PER_SHEET = 100_000
 
 
@@ -50,9 +51,13 @@ def write_xlsx_bundle(
 def _check_xlsx_zip_bounds(abs_path: str) -> Result[None, str]:
     try:
         with zipfile.ZipFile(abs_path, "r") as z:
-            if "xl/workbook.xml" in z.namelist():
-                if z.getinfo("xl/workbook.xml").file_size > _MAX_WORKBOOK_XML_BYTES:
-                    return Err("XLSX workbook.xml exceeds 10 MB limit")
+            total_uncompressed = 0
+            for info in z.infolist():
+                total_uncompressed += info.file_size
+                if info.filename.lower().endswith(".xml") and info.file_size > _MAX_WORKBOOK_XML_BYTES:
+                    return Err(f"XLSX entry '{info.filename}' exceeds 10 MB limit")
+                if total_uncompressed > _MAX_TOTAL_UNCOMPRESSED_BYTES:
+                    return Err("XLSX archive total uncompressed size exceeds 50 MB limit")
         return Ok(None)
     except Exception as exc:
         return Err(f"Invalid XLSX archive: {exc}")

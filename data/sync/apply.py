@@ -54,18 +54,18 @@ def _upsert_students(local_cur: sqlite3.Cursor, students: List[Dict[str, Any]]) 
 
 
 def _refresh_enrollments(local_cur: sqlite3.Cursor, enrollments: List[Dict[str, Any]]) -> None:
-    # 3. Batch refresh enrollments
+    # 3. Batch refresh enrollments (preserving seq_no when present in snapshot)
     local_cur.execute("DELETE FROM enrollments;")
     rows = [
         (
             e["id"], e["student_id"], e["academic_year"], e["semester"],
-            e["grade_level"], e["room"], e["track"],
+            e["grade_level"], e["room"], e["track"], e.get("seq_no"),
         )
         for e in enrollments
     ]
     local_cur.executemany(
-        "INSERT INTO enrollments (id, student_id, academic_year, semester, grade_level, room, track) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO enrollments (id, student_id, academic_year, semester, grade_level, room, track, seq_no) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         rows,
     )
 

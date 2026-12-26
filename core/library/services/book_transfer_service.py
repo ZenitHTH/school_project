@@ -4,6 +4,8 @@ import os
 import sqlite3
 from typing import Any, Literal, Optional, Tuple
 
+from core.library.policy import VALID_COPY_STATUSES
+from core.library.services.isbn_providers import normalize_isbn
 from core.shared.db_transfer import (
     build_manifest, create_pre_import_backup, read_sqlite_bundle,
     read_xlsx_bundle, write_sqlite_bundle, write_xlsx_bundle,
@@ -12,11 +14,9 @@ from core.shared.log_service import record_activity
 from core.shared.mock_qt import normalize_file_path
 from core.shared.result import Err, Ok, Result
 from core.shared.result_guards import catch_result
-from data.repositories.book_repo import _normalize_isbn
 
 _CORE_TABLES = ("categories", "books", "book_copies")
 _CIRC_TABLES = ("loans", "reservations", "fines", "book_copy_status_log")
-_VALID_COPY_STATUSES = {"available", "on_loan", "lost", "damaged", "retired", "disposed"}
 _TABLE_SPECS = {
     "categories": (("category_id", "INTEGER PRIMARY KEY"), ("name", "TEXT NOT NULL")),
     "books": (
@@ -63,7 +63,7 @@ def _norm_barcode(val: Any) -> str:
 
 
 def _book_match_key(title: Any, author: Any, isbn: Any) -> Tuple[str, Any]:
-    norm_isbn = _normalize_isbn(str(isbn)) if isbn is not None else None
+    norm_isbn = normalize_isbn(str(isbn)) if isbn is not None else ""
     return ("isbn", norm_isbn) if norm_isbn else ("title_author", (_norm_text(title), _norm_text(author)))
 
 
@@ -116,12 +116,27 @@ def _check_replace_blockers(conn: sqlite3.Connection) -> Optional[str]:
     return None
 
 
+def _find_invalid_copy_statuses(src_copies: list[dict[str, Any]]) -> Optional[str]:
+    invalid = [
+        str(cp.get("status")).strip()
+        for cp in src_copies
+        if cp.get("status") is not None
+        and str(cp.get("status")).strip() != ""
+        and str(cp.get("status")).strip() not in VALID_COPY_STATUSES
+    ]
+    if invalid:
+        sample = ", ".join(sorted(set(invalid))[:3])
+        return f"Found {len(invalid)} copy row(s) with invalid status: {sample}"
+    return None
+
+
 def _compute_preview(conn: sqlite3.Connection, bundle: dict[str, list[dict[str, Any]]], mode: str) -> dict[str, Any]:
     src_cats = [c for c in bundle["categories"] if _norm_text(c.get("name"))]
     src_books = [b for b in bundle["books"] if _norm_text(b.get("title"))]
     src_copies = [cp for cp in bundle["book_copies"] if _norm_barcode(cp.get("barcode"))]
+    invalid_err = _find_invalid_copy_statuses(src_copies)
     if mode == "replace":
-        blocker = _check_replace_blockers(conn)
+        blocker = invalid_err or _check_replace_blockers(conn)
         return {"mode": mode, "new_categories": len(src_cats), "new_books": len(src_books), "updated_books": 0, "new_copies": len(src_copies), "skipped_copies": 0, "total_source_books": len(src_books), "total_source_copies": len(src_copies), "can_apply": blocker is None, "blocked_reason": blocker or ""}
 
     local_cats = {_norm_text(r[0]) for r in conn.execute("SELECT name FROM categories").fetchall()}
@@ -129,7 +144,7 @@ def _compute_preview(conn: sqlite3.Connection, bundle: dict[str, list[dict[str, 
     local_copies = {_norm_barcode(r[0]) for r in conn.execute("SELECT barcode FROM book_copies WHERE barcode IS NOT NULL").fetchall()}
     new_books = sum(1 for b in src_books if _book_match_key(b.get("title"), b.get("author"), b.get("isbn")) not in local_books)
     new_copies = sum(1 for cp in src_copies if _norm_barcode(cp.get("barcode")) not in local_copies)
-    return {"mode": mode, "new_categories": sum(1 for c in src_cats if _norm_text(c.get("name")) not in local_cats), "new_books": new_books, "updated_books": len(src_books) - new_books, "new_copies": new_copies, "skipped_copies": len(src_copies) - new_copies, "total_source_books": len(src_books), "total_source_copies": len(src_copies), "can_apply": True, "blocked_reason": ""}
+    return {"mode": mode, "new_categories": sum(1 for c in src_cats if _norm_text(c.get("name")) not in local_cats), "new_books": new_books, "updated_books": len(src_books) - new_books, "new_copies": new_copies, "skipped_copies": len(src_copies) - new_copies, "total_source_books": len(src_books), "total_source_copies": len(src_copies), "can_apply": invalid_err is None, "blocked_reason": invalid_err or ""}
 
 
 @catch_result(logger_name="smte.library.transfer", default_error="Preview failed")
@@ -193,8 +208,10 @@ def _upsert_copies(cur: sqlite3.Cursor, src_copies: list[dict[str, Any]], book_i
         bc, target_bid = str(cp.get("barcode") or "").strip(), book_id_map.get(cp.get("book_id"))
         if not bc or not target_bid:
             continue
-        raw_st = str(cp.get("status") or "available").strip()
-        st = raw_st if (raw_st in _VALID_COPY_STATUSES and raw_st != "on_loan") else "available"
+        raw_st = str(cp.get("status") or "available").strip() or "available"
+        if raw_st not in VALID_COPY_STATUSES:
+            raise ValueError(f"Invalid copy status '{raw_st}' for barcode '{bc}'")
+        st = "available" if raw_st == "on_loan" else raw_st
         bkey = _norm_barcode(bc)
         if bkey in local_copies:
             cid, cur_st = local_copies[bkey]
@@ -217,6 +234,11 @@ def apply_books_import(conn: sqlite3.Connection, input_path: str, mode: Literal[
     if loaded.is_err():
         return Err(loaded.error or "Failed to load bundle")
     fmt, bundle = loaded.unwrap()
+    invalid_err = _find_invalid_copy_statuses(
+        [cp for cp in bundle["book_copies"] if _norm_barcode(cp.get("barcode"))]
+    )
+    if invalid_err:
+        return Err(invalid_err)
     if mode == "replace":
         blocker = _check_replace_blockers(conn)
         if blocker:

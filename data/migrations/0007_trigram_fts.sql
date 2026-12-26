@@ -1,4 +1,4 @@
--- Migration 0005: Recreate students_fts with trigram tokenizer on full_name only
+-- Migration 0007: Recreate students_fts with trigram tokenizer on full_name only
 DROP TRIGGER IF EXISTS students_ai;
 DROP TRIGGER IF EXISTS students_ad;
 DROP TRIGGER IF EXISTS students_au;

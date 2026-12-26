@@ -2,11 +2,7 @@ import datetime
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 from core.shared.log_service import record_activity
-
-
-def _escape_like(val: str) -> str:
-    """Escape SQL LIKE wildcards and escape char."""
-    return val.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+from data.repositories._sql_utils import escape_like as _escape_like
 
 
 def _build_student_search_clauses(
@@ -202,7 +198,6 @@ def update_status(
 ) -> None:
     """Update student status and write to the corresponding audit table inside a transaction."""
     now_date = datetime.date.today().isoformat()
-    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
     with conn:
         # Check current status
@@ -282,6 +277,8 @@ def change_student_id(
 
         # Update students table (cascades via ON UPDATE CASCADE)
         cur.execute("UPDATE students SET student_id = ? WHERE student_id = ?", (new_id, old_id))
+        if cur.rowcount != 1:
+            raise ValueError(f"Student {old_id} not found")
 
         # Insert audit trail
         cur.execute(

@@ -100,7 +100,6 @@ def test_adapter_adversarial_settings_inputs(tmp_path):
         conn.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: SettingsService accepts out-of-range font_size (0/999) and ui_scale (0.0/99.9) without validation or clamping")
 def test_settings_service_rejects_or_clamps_out_of_range_values(tmp_path):
     svc = SettingsService(storage_path=str(tmp_path / "bounds.json"))
     for bad_size, bad_scale in ((0, 0.0), (999, 99.9)):

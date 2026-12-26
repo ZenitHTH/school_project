@@ -1,6 +1,6 @@
 import datetime
+import logging
 import sqlite3
-import sys
 from typing import Any, Dict, Optional
 from core.shared.result import Result
 from core.shared.result_guards import catch_result
@@ -9,6 +9,8 @@ from core.library.services.fine_service import FineService
 from core.library.services.reservation_service import ReservationService
 from core.student.services.student_service import StudentService
 from data.repositories import book_repo, loan_repo
+
+logger = logging.getLogger("smte.library.loan")
 
 
 class LoanService:
@@ -92,10 +94,7 @@ class LoanService:
                     if res_fine.ok:
                         fine_info = res_fine.data
         except Exception as fine_exc:
-            print(
-                f"[WARN] Fine calculation failed for loan {loan_id}: {fine_exc}",
-                file=sys.stderr,
-            )
+            logger.warning("Fine calculation failed for loan %s: %s", loan_id, fine_exc)
         return fine_info
 
     def _issue_loan(
@@ -162,6 +161,28 @@ class LoanService:
             "fine": fine_info,
             "reservation_promoted": promoted_res is not None,
         })
+
+    @catch_result(logger_name="smte.library.loan", default_error="Failed to return book by barcode")
+    def return_by_barcode(
+        self,
+        barcode: str,
+        returned_at: Optional[str] = None,
+        actor: Optional[str] = None,
+    ) -> Result:
+        """Resolve an active/overdue loan by copy barcode and process return."""
+        clean = (barcode or "").strip()
+        if not clean:
+            return Result.fail("กรุณาระบุบาร์โค้ดหนังสือ")
+        copy = book_repo.get_copy_by_barcode(self.conn, clean)
+        if not copy:
+            return Result.fail(f"Copy with barcode '{clean}' not found")
+        row = self.conn.execute(
+            "SELECT loan_id FROM loans WHERE copy_id = ? AND status IN ('active', 'overdue')",
+            (copy["copy_id"],),
+        ).fetchone()
+        if not row:
+            return Result.fail("ไม่พบรายการยืมที่ค้างอยู่สำหรับบาร์โค้ดนี้")
+        return self.return_book(row[0], returned_at=returned_at, actor=actor)
 
     @catch_result(logger_name="smte.library.loan", default_error="Failed to renew loan")
     def renew(self, loan_id: int, actor: Optional[str] = None) -> Result:

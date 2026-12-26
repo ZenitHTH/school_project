@@ -12,7 +12,9 @@ from apps.booth_app.adapters.booth_adapter import BoothAdapter
 
 @pytest.fixture(scope="session")
 def qapp():
+    from PySide6.QtQuickControls2 import QQuickStyle
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    QQuickStyle.setStyle("Fusion")
     app = QGuiApplication.instance()
     if app is None:
         app = QGuiApplication(sys.argv)
@@ -40,6 +42,11 @@ def test_student_qml_loads(qapp, tmp_path):
         ref_errors = [w for w in warnings if "ReferenceError" in w or "TypeError" in w]
         assert not ref_errors, f"Unexpected QML errors: {ref_errors}"
     finally:
+        for root_obj in engine.rootObjects():
+            dlg = root_obj.findChild(object, "firstLaunchDialog")
+            if dlg is not None:
+                dlg.setProperty("visible", False)
+            root_obj.close()
         engine.deleteLater()
         qapp.processEvents()
         conn.close()
@@ -65,6 +72,11 @@ def test_librarian_qml_loads(qapp, tmp_path):
         ref_errors = [w for w in warnings if "ReferenceError" in w or "TypeError" in w]
         assert not ref_errors, f"Unexpected QML errors: {ref_errors}"
     finally:
+        for root_obj in engine.rootObjects():
+            dlg = root_obj.findChild(object, "firstLaunchDialog")
+            if dlg is not None:
+                dlg.setProperty("visible", False)
+            root_obj.close()
         engine.deleteLater()
         qapp.processEvents()
         conn.close()

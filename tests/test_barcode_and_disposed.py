@@ -86,7 +86,6 @@ def test_mark_copy_disposed_requires_reason(conn):
     assert ok_res.data["status"] == "disposed"
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: mark_copy allows un-disposing a disposed copy back to damaged")
 def test_mark_copy_disposed_is_terminal(conn):
     svc = CatalogService(conn)
     res = svc.add_book(title="เคมี ม.3", copy_count=1)

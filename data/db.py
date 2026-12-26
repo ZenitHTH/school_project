@@ -1,10 +1,11 @@
 import datetime
 import hashlib
+import hmac
 import os
 from pathlib import Path
 import shutil
 import time
-from typing import Optional, Tuple
+from typing import Optional
 
 # Try SQLCipher first, fallback to standard sqlite3
 try:
@@ -114,17 +115,24 @@ def get_connection(
         if SQLCIPHER_AVAILABLE:
             conn.execute("PRAGMA key = ?;", (derived.hex(),))
         elif db_path != ":memory:":
-            # When testing with stdlib sqlite3, verify PIN matching dummy check file if exists
+            # When testing with stdlib sqlite3, verify PIN matching sidecar file
             pin_check_file = f"{db_path}.pin_hash"
             expected_hash = hashlib.sha256((pin + salt.hex()).encode()).hexdigest()
             if os.path.exists(db_path) and os.path.exists(pin_check_file):
                 with open(pin_check_file, "r") as pf:
                     saved_hash = pf.read().strip()
-                if saved_hash != expected_hash:
+                if not hmac.compare_digest(saved_hash, expected_hash):
                     record_failed_attempt(db_path)
                     conn.close()
                     raise sqlite3.DatabaseError("Invalid PIN (file encrypted)")
             elif not os.path.exists(pin_check_file):
+                has_tables = conn.execute(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table';"
+                ).fetchone()[0] > 0
+                if has_tables:
+                    record_failed_attempt(db_path)
+                    conn.close()
+                    raise sqlite3.DatabaseError("Missing PIN verification sidecar for existing database")
                 with open(pin_check_file, "w") as pf:
                     pf.write(expected_hash)
 
@@ -167,12 +175,16 @@ def _resolve_backup_dir(db_p: Path, backup_dest_dir: Optional[str]) -> Path:
     return dest_dir
 
 
+def _copy_backup_sidecars(db_p: Path, dest_dir: Path, backup_db_path: Path) -> None:
+    for ext in (".salt", ".pin_hash"):
+        sidecar = Path(f"{db_p}{ext}")
+        if sidecar.exists():
+            shutil.copy2(sidecar, dest_dir / f"{backup_db_path.name}{ext}")
+
+
 def _copy_backup_files(db_p: Path, dest_dir: Path, backup_db_path: Path) -> None:
     shutil.copy2(db_p, backup_db_path)
-    salt_file = Path(f"{db_p}.salt")
-    if salt_file.exists():
-        shutil.copy2(salt_file, dest_dir / f"{backup_db_path.name}.salt")
-        shutil.copy2(salt_file, dest_dir / f"{salt_file.name}")
+    _copy_backup_sidecars(db_p, dest_dir, backup_db_path)
 
 
 def backup_database(
@@ -180,7 +192,7 @@ def backup_database(
     db_path: str,
     backup_dest_dir: Optional[str] = None,
 ) -> str:
-    """Safely backup the database and salt file before migration or import."""
+    """Safely backup the database and matching timestamped sidecar files before migration or import."""
     if db_path == ":memory:":
         return ":memory:"
 
@@ -189,6 +201,14 @@ def backup_database(
     dest_dir = _resolve_backup_dir(db_p, backup_dest_dir)
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_db_path = dest_dir / f"{db_p.stem}_{timestamp}{db_p.suffix}"
-    _copy_backup_files(db_p, dest_dir, backup_db_path)
+    if not SQLCIPHER_AVAILABLE and hasattr(conn, "backup"):
+        dst_conn = sqlite3.connect(str(backup_db_path))
+        try:
+            conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+        _copy_backup_sidecars(db_p, dest_dir, backup_db_path)
+    else:
+        _copy_backup_files(db_p, dest_dir, backup_db_path)
     return str(backup_db_path)
 

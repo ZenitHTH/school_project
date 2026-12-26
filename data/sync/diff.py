@@ -36,9 +36,17 @@ def _validate_snapshot_schema(snap_conn: sqlite3.Connection) -> None:
 _LOCAL_STUDENTS_SQL = """
     SELECT s.*, e.grade_level, e.room, e.track
     FROM students s
-    LEFT JOIN enrollments e ON e.student_id = s.student_id
-        AND e.id = (SELECT max(e2.id) FROM enrollments e2 WHERE e2.student_id = s.student_id)
+    LEFT JOIN enrollments e ON e.id = (
+        SELECT e2.id FROM enrollments e2
+        WHERE e2.student_id = s.student_id
+        ORDER BY e2.academic_year DESC, e2.semester DESC, e2.id DESC
+        LIMIT 1
+    )
 """
+
+
+def _enrollment_sort_key(enr: Dict[str, Any]) -> tuple:
+    return (enr.get("academic_year") or 0, enr.get("semester") or 0, enr.get("id") or 0)
 
 
 def _build_students_by_id(
@@ -47,7 +55,7 @@ def _build_students_by_id(
     latest: Dict[int, Dict[str, Any]] = {}
     for enr in enrollments:
         sid = enr["student_id"]
-        if sid not in latest or enr["id"] > latest[sid]["id"]:
+        if sid not in latest or _enrollment_sort_key(enr) > _enrollment_sort_key(latest[sid]):
             latest[sid] = enr
     result: Dict[int, Dict[str, Any]] = {}
     for stu in students:

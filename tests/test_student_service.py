@@ -139,7 +139,6 @@ def test_graduated_status_is_terminal(service_conn):
         assert "Illegal status transition" in t_res.error
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: change_student_id inserts phantom student_id_changes when old_id does not exist")
 def test_change_student_id_rejects_nonexistent_old_id(service_conn):
     s_svc = StudentService(service_conn)
     res = s_svc.change_student_id(old_id=99999, new_id=88888, reason="Ghost")
