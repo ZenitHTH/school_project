@@ -1,10 +1,9 @@
-import datetime
-import re
 import sqlite3
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
+from core.shared.log_service import record_activity
 from core.shared.result import Result
 from core.shared.result_guards import catch_result
-from data.repositories import enrollment_repo, student_repo
+from data.repositories import enrollment_repo
 
 
 GRADE_MAP = {
@@ -134,8 +133,7 @@ class EnrollmentService:
 
         promo_rows: List[Tuple[int, int, int, str, int, Optional[str]]] = []
         grad_ids: List[Tuple[int]] = []
-        activity_rows: List[Tuple[str, Optional[str], str, str, str, str]] = []
-        now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        activity_entries: List[Tuple[str, int, str]] = []
 
         for s in students:
             sid = s["student_id"]
@@ -143,34 +141,47 @@ class EnrollmentService:
             if curr_grade in GRADE_MAP:
                 next_grade = GRADE_MAP[curr_grade]
                 promo_rows.append((sid, target_year, target_semester, next_grade, s["room"], s["track"]))
-                activity_rows.append((
-                    now_iso, actor, "enrollment.enroll_period", "student", str(sid),
+                activity_entries.append((
+                    "enrollment.enroll_period",
+                    sid,
                     f"Enrolled {next_grade}/{s['room']} year={target_year} sem={target_semester}",
                 ))
-            else:
-                # ม.6 graduates
+            elif curr_grade == "ม.6":
                 grad_ids.append((sid,))
                 reason = f"Graduated from {curr_grade} at end of {source_year}/{source_semester}"
-                activity_rows.append((
-                    now_iso, actor, "student.update_status", "student", str(sid),
+                activity_entries.append((
+                    "student.update_status",
+                    sid,
                     f"status: {s['status']} -> graduated ({reason})",
                 ))
+            else:
+                return Result.fail(
+                    f"Unexpected grade level '{curr_grade}' for student {sid}; cannot promote"
+                )
 
-        with self.conn:
-            if promo_rows:
-                cur.executemany(
-                    "INSERT INTO enrollments (student_id, academic_year, semester, grade_level, room, track) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    promo_rows,
-                )
-            if grad_ids:
-                cur.executemany("UPDATE students SET status = 'graduated' WHERE student_id = ?", grad_ids)
-            if activity_rows:
-                cur.executemany(
-                    "INSERT INTO activity_log (logged_at, actor, action, entity_type, entity_id, detail) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    activity_rows,
-                )
+        try:
+            with self.conn:
+                if promo_rows:
+                    cur.executemany(
+                        "INSERT INTO enrollments (student_id, academic_year, semester, grade_level, room, track) "
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                        promo_rows,
+                    )
+                if grad_ids:
+                    cur.executemany("UPDATE students SET status = 'graduated' WHERE student_id = ?", grad_ids)
+                for action, sid, detail in activity_entries:
+                    record_activity(
+                        self.conn,
+                        action=action,
+                        entity_type="student",
+                        entity_id=sid,
+                        detail=detail,
+                        actor=actor,
+                    )
+        except sqlite3.IntegrityError as exc:
+            return Result.fail(
+                f"Promotion failed for {target_year}/{target_semester} due to database constraint: {exc}"
+            )
 
         return Result.success({
             "promoted_count": len(promo_rows),

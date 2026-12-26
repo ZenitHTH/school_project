@@ -1,7 +1,10 @@
 """Auxiliary worksheet extractors and anomaly checks for school roster workbooks."""
+import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.importers.roster_parser import clean, clean_national_id, col as _col, normalize_date, to_int
+
+_RETENTION_SHEET_RE = re.compile(r"^รายชื่อไม่ได้เลื่อนชั้นปี(\d{2})$")
 
 TRANSFER_OUT_SHEETS: Tuple[Tuple[str, int], ...] = (
     ("ย้ายออก", 1),
@@ -137,7 +140,15 @@ def extract_all_aux_sheets(wb, nid_owners: Dict[str, int], warnings: List[str]) 
         key = {"ย้ายเข้า": "transfers_in", "ย้ายห้อง": "room_changes", "รายชื่อพักการเรียน": "leave_of_absence"}[name]
         if name in sheets:
             r, h = fn(wb[name]); out[key].extend(r); out["hints"].extend(h)
-    for name, m_row, yr, mode in [("รายชื่อไม่ได้เลื่อนชั้นปี69", 2, 2026, "69"), ("รายชื่อไม่ได้เลื่อนชั้นปี68", 3, 2025, "68"), ("นักเรียนม.3ชั้น", 2, None, "repeat")]:
-        if name in sheets:
-            r, h = extract_retentions(wb[name], m_row, yr, mode); out["retentions"].extend(r); out["hints"].extend(h)
+    for name in wb.sheetnames:
+        m = _RETENTION_SHEET_RE.match(name)
+        if m:
+            yy = int(m.group(1))
+            yr = 2500 + yy - 543
+            m_row, mode = (3, "68") if yy == 68 else (2, "69")
+            r, h = extract_retentions(wb[name], m_row, yr, mode)
+            out["retentions"].extend(r); out["hints"].extend(h)
+    if "นักเรียนม.3ชั้น" in sheets:
+        r, h = extract_retentions(wb["นักเรียนม.3ชั้น"], 2, None, "repeat")
+        out["retentions"].extend(r); out["hints"].extend(h)
     return out

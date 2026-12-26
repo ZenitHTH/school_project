@@ -384,7 +384,6 @@ def test_error_paths_missing_bad_ext_corrupt_xlsx_and_db_failure(lib_db, tmp_pat
     assert not apply_student_sync(conn, str(good_xlsx)).ok
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: student_sync_apply._refresh_aux_tables wipes aux tables on SQLite replace")
 def test_replace_mode_sqlite_snapshot_preserves_aux_tables(lib_db, tmp_path):
     conn, db_path = lib_db
     _seed_student(conn, 1001, "นายเดิม ย้ายห้อง", status="active")
@@ -407,7 +406,6 @@ def test_replace_mode_sqlite_snapshot_preserves_aux_tables(lib_db, tmp_path):
     assert aux_count == 1
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: preview_student_sync reports target_status='active' for missing_policy='keep' in replace mode even though apply demotes/deletes")
 def test_replace_mode_preview_target_status_matches_apply(lib_db, tmp_path):
     conn, db_path = lib_db
     _seed_student(conn, 2001, "นายหาย แทนที่", status="active")

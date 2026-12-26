@@ -1,19 +1,15 @@
+import datetime
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 from core.importers.roster_parser import parse_grade_workbook, split_name
 from core.shared.log_service import record_activity
 from core.shared.result import Result
+from core.student.services.student_sync_loader import normalize_year_ce
 
 
 def parse_roster_sheets(file_path: str) -> List[Dict[str, Any]]:
     """Parse roster workbook sheets into structured row dictionaries with fast read-only streaming."""
     return parse_grade_workbook(file_path)
-
-
-def _normalize_academic_year(year: Optional[int]) -> Optional[int]:
-    if year is None:
-        return None
-    return year - 543 if year > 2400 else year
 
 
 def _normalize_gender(raw_g: Optional[str]) -> Optional[str]:
@@ -42,8 +38,8 @@ def _fetch_db_students(conn: sqlite3.Connection) -> Dict[int, sqlite3.Row]:
 def _detect_term(parsed_rows: List[Dict[str, Any]], academic_year: Optional[int], semester: Optional[int]) -> Tuple[Optional[int], Optional[int]]:
     for r in parsed_rows:
         if r.get("academic_year"):
-            return _normalize_academic_year(r["academic_year"]), r.get("semester") or 1
-    return _normalize_academic_year(academic_year), semester
+            return normalize_year_ce(r["academic_year"]), r.get("semester") or 1
+    return normalize_year_ce(academic_year), semester
 
 
 def _compare_student_row(
@@ -58,9 +54,9 @@ def _compare_student_row(
             "last_name": f_row.get("last_name"), "gender": f_row.get("gender"),
         })
     f_grade, f_room = f_row.get("grade_level"), f_row.get("room")
-    f_year, f_sem = _normalize_academic_year(f_row.get("academic_year")) or target_year, f_row.get("semester") or target_sem
+    f_year, f_sem = normalize_year_ce(f_row.get("academic_year")) or target_year, f_row.get("semester") or target_sem
     room_changed = (f_grade and f_grade != db_s["grade_level"]) or (f_room is not None and f_room != db_s["room"])
-    term_changed = (f_year is not None and f_year != _normalize_academic_year(db_s["academic_year"])) or (f_sem is not None and f_sem != db_s["semester"])
+    term_changed = (f_year is not None and f_year != normalize_year_ce(db_s["academic_year"])) or (f_sem is not None and f_sem != db_s["semester"])
     if (room_changed or term_changed) and f_grade and f_room is not None:
         grade_room_changes.append({"student_id": sid, "old_grade": db_s["grade_level"], "old_room": db_s["room"], "new_grade": f_grade, "new_room": f_room, "track": f_row.get("track"), "seq_no": f_row.get("seq_no")})
 
@@ -93,15 +89,24 @@ def calculate_xlsx_diff(
         return Result.fail(f"Failed to read roster file: {e}")
     db_students = _fetch_db_students(conn)
     det_yr, det_sem = _detect_term(parsed_rows, academic_year, semester)
-    target_year, target_sem = _normalize_academic_year(academic_year) or det_yr, semester or det_sem
+    target_year, target_sem = normalize_year_ce(academic_year) or det_yr, semester or det_sem
     new_s, changes, conflicts = [], [], []
+    seen_ids: set[int] = set()
+    dup_count = 0
     for f_row in parsed_rows:
         sid = f_row["student_id"]
+        if sid in seen_ids:
+            dup_count += 1
+            continue
+        seen_ids.add(sid)
         if sid not in db_students:
             new_s.append(f_row)
         else:
             _compare_student_row(f_row, db_students[sid], target_year, target_sem, conflicts, changes)
-    return _build_diff_result(parsed_rows, db_students, new_s, changes, conflicts, det_yr, det_sem)
+    res = _build_diff_result(parsed_rows, db_students, new_s, changes, conflicts, det_yr, det_sem)
+    if dup_count:
+        res.with_warning(f"พบรหัสนักเรียนซ้ำในไฟล์ {dup_count} รายการ")
+    return res
 
 
 def _upsert_enrollment(conn: sqlite3.Connection, sid: int, year: int, sem: int, grade: str, room: int, track: Optional[str], seq_no: Optional[int]) -> None:
@@ -131,10 +136,16 @@ def _upsert_new_student(conn: sqlite3.Connection, s: Dict[str, Any], year: int, 
 
 
 def _apply_name_updates(conn: sqlite3.Connection, conflicts: List[Dict[str, Any]]) -> None:
+    now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
     for c in conflicts:
         full_name = c.get("file_name")
         if not full_name:
             continue
+        sid = c["student_id"]
+        row = conn.execute("SELECT full_name FROM students WHERE student_id=?", (sid,)).fetchone()
+        if not row:
+            continue
+        old_full_name = row["full_name"] if isinstance(row, sqlite3.Row) else row[0]
         prefix, first, last = c.get("prefix"), c.get("first_name"), c.get("last_name")
         gender = _normalize_gender(c.get("gender"))
         if first is None and last is None:
@@ -142,15 +153,21 @@ def _apply_name_updates(conn: sqlite3.Connection, conflicts: List[Dict[str, Any]
             gender = gender or parsed_g
         conn.execute(
             "UPDATE students SET prefix=?, first_name=?, last_name=?, full_name=?, gender=COALESCE(?, gender) WHERE student_id=?",
-            (prefix, first, last, full_name, gender, c["student_id"]),
+            (prefix, first, last, full_name, gender, sid),
         )
+        if old_full_name != full_name:
+            conn.execute(
+                "INSERT INTO student_name_changes (student_id, old_full_name, new_full_name, reason, changed_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (sid, old_full_name, full_name, "xlsx_diff_import", now_iso),
+            )
 
 
 def apply_xlsx_diff(
     conn: sqlite3.Connection, diff: Dict[str, Any], academic_year: int, semester: int, actor: Optional[str] = None,
 ) -> Result:
     """Apply diff changes atomically with CE academic_year normalization and name/prefix updates."""
-    ce_year = _normalize_academic_year(academic_year) or academic_year
+    ce_year = normalize_year_ce(academic_year) or academic_year
     try:
         with conn:
             for s in diff.get("new_students", []):

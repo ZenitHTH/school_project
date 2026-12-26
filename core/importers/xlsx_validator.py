@@ -55,55 +55,63 @@ def validate_sqlite_file(file_path: str, conn: Optional[sqlite3.Connection] = No
             conn.close()
 
 
-def validate_xlsx_structure(file_path: str) -> Result:
+def validate_xlsx_structure(
+    file_path: str,
+    require_grade_sheets: bool = True,
+    wb_sheet_names: Optional[List[str]] = None,
+) -> Result:
     """Validate sheet names and header markers for xlsx roster without full parsing."""
     if not os.path.exists(file_path):
         return Result.fail(f"File not found: {file_path}")
 
-    # Use openpyxl if available; otherwise inspect sheet names via zipfile
-    sheet_names: list = []
-    _openpyxl_ok = False
-    try:
-        import openpyxl
-        _openpyxl_ok = True
-    except ImportError:
-        pass
-
-    if _openpyxl_ok:
-        try:
-            wb = openpyxl.load_workbook(file_path, read_only=True)
-            try:
-                sheet_names = list(wb.sheetnames)
-            finally:
-                wb.close()
-        except Exception as e:
-            return Result.fail(f"Cannot read file as Excel: {e}")
+    sheet_names: List[str] = []
+    if wb_sheet_names is not None:
+        sheet_names = list(wb_sheet_names)
     else:
-        # Fallback to reading xl/workbook.xml from zipfile
-        import zipfile
-        import xml.etree.ElementTree as ET
+        # Use openpyxl if available; otherwise inspect sheet names via zipfile
+        _openpyxl_ok = False
         try:
-            with zipfile.ZipFile(file_path, "r") as z:
-                info = z.getinfo("xl/workbook.xml")
-                if info.file_size > _MAX_WORKBOOK_XML_BYTES:
-                    return Result.fail("Excel workbook.xml exceeds maximum allowed size (10 MB)")
-                with z.open(info) as f:
-                    raw_xml = f.read(_MAX_WORKBOOK_XML_BYTES + 1)
-                    if len(raw_xml) > _MAX_WORKBOOK_XML_BYTES:
+            import openpyxl
+            _openpyxl_ok = True
+        except ImportError:
+            pass
+
+        if _openpyxl_ok:
+            try:
+                wb = openpyxl.load_workbook(file_path, read_only=True)
+                try:
+                    sheet_names = list(wb.sheetnames)
+                finally:
+                    wb.close()
+            except Exception as e:
+                return Result.fail(f"Cannot read file as Excel: {e}")
+        else:
+            # Fallback to reading xl/workbook.xml from zipfile
+            import zipfile
+            import xml.etree.ElementTree as ET
+            try:
+                with zipfile.ZipFile(file_path, "r") as z:
+                    info = z.getinfo("xl/workbook.xml")
+                    if info.file_size > _MAX_WORKBOOK_XML_BYTES:
                         return Result.fail("Excel workbook.xml exceeds maximum allowed size (10 MB)")
-                    root = ET.fromstring(raw_xml)
-                    ns = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-                    sheets_elem = root.find("main:sheets", ns)
-                    sheet_names = [s.attrib["name"] for s in sheets_elem] if sheets_elem else []
-        except Exception as e:
-            return Result.fail(f"Not a valid Excel file or failed to read sheets: {e}")
+                    with z.open(info) as f:
+                        raw_xml = f.read(_MAX_WORKBOOK_XML_BYTES + 1)
+                        if len(raw_xml) > _MAX_WORKBOOK_XML_BYTES:
+                            return Result.fail("Excel workbook.xml exceeds maximum allowed size (10 MB)")
+                        root = ET.fromstring(raw_xml)
+                        ns = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+                        sheets_elem = root.find("main:sheets", ns)
+                        sheet_names = [s.attrib["name"] for s in sheets_elem] if sheets_elem is not None else []
+            except Exception as e:
+                return Result.fail(f"Not a valid Excel file or failed to read sheets: {e}")
 
     # Check required sheets
-    missing_sheets = [s for s in GRADE_SHEETS if s not in sheet_names]
-    if missing_sheets:
-        return Result.fail(
-            f"This doesn't look like a student roster file — missing class sheet(s): {', '.join(missing_sheets)}"
-        )
+    if require_grade_sheets:
+        missing_sheets = [s for s in GRADE_SHEETS if s not in sheet_names]
+        if missing_sheets:
+            return Result.fail(
+                f"This doesn't look like a student roster file — missing class sheet(s): {', '.join(missing_sheets)}"
+            )
 
     return Result.success({"sheets": sheet_names})
 

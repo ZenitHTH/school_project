@@ -1,4 +1,5 @@
 """build_db.py — converts raw school-roster xlsx into SQLite tables."""
+import os
 import sqlite3
 import sys
 from typing import Any, Dict, List, Optional, Tuple
@@ -12,6 +13,7 @@ from core.importers.roster_parser import (
     clean, clean_national_id, iter_grade_rows, normalize_date, split_name, to_int,
 )
 from core.importers.snapshot_extractor import extract_workbook_snapshot
+from core.importers.xlsx_validator import validate_xlsx_structure
 from core.shared.result import Result
 
 __all__ = [
@@ -128,8 +130,27 @@ def _apply_snapshot_to_db(wb, cur) -> List[str]:
     return warnings
 
 
+def _has_external_student_refs(cur: sqlite3.Cursor) -> List[str]:
+    existing = {
+        r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    blockers: List[str] = []
+    for tbl in ("loans", "reservations", "student_name_changes"):
+        if tbl in existing:
+            cnt = cur.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+            if cnt > 0:
+                blockers.append(f"{cnt} row(s) in {tbl}")
+    return blockers
+
+
 def _run_import_transaction(wb, conn) -> Result:
     cur = conn.cursor()
+    blockers = _has_external_student_refs(cur)
+    if blockers:
+        return Result.fail(
+            f"Cannot replace roster while student history exists ({', '.join(blockers)}). "
+            "Use diff or sync import instead."
+        )
     conn.execute("PRAGMA foreign_keys = OFF;")
     try:
         with conn:
@@ -152,11 +173,30 @@ def import_roster(xlsx_path: str, conn: Optional[sqlite3.Connection] = None, db_
         return Result.fail("openpyxl library is required for importing xlsx rosters")
     if conn is None and not db_path:
         return Result.fail("Must provide either an active database connection or db_path")
+    if not xlsx_path or not os.path.exists(xlsx_path):
+        return Result.fail(f"File not found: {xlsx_path}")
+    if os.path.islink(xlsx_path):
+        return Result.fail("Symbolic links are not allowed")
+    if os.path.splitext(xlsx_path)[1].lower() == ".xls":
+        return Result.fail("Legacy .xls files are not supported; please save as .xlsx")
     close_after = conn is None
     active_conn = sqlite3.connect(db_path) if close_after else conn
     try:
+        blockers = _has_external_student_refs(active_conn.cursor())
+        if blockers:
+            return Result.fail(
+                f"Cannot replace roster while student history exists ({', '.join(blockers)}). "
+                "Use diff or sync import instead."
+            )
         wb = openpyxl.load_workbook(xlsx_path, read_only=True, data_only=True)
         try:
+            val_res = validate_xlsx_structure(
+                xlsx_path,
+                require_grade_sheets=False,
+                wb_sheet_names=list(wb.sheetnames),
+            )
+            if not val_res.ok:
+                return val_res
             return _run_import_transaction(wb, active_conn)
         finally:
             wb.close()

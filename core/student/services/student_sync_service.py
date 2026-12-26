@@ -58,12 +58,21 @@ def _collect_id_renumbered(id_changes: List[Dict[str, Any]], local: Dict[int, Di
     ]
 
 
+_DIFF_EXACT_FIELDS = ("full_name", "prefix", "first_name", "last_name", "status", "grade_level", "room", "track")
+_DIFF_COALESCE_FIELDS = ("national_id", "gender")
+
+
 def _diff_fields(s_data: Dict[str, Any], l_data: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-    return {
+    diffs = {
         f: {"old": l_data.get(f), "new": s_data.get(f)}
-        for f in ("full_name", "status", "grade_level", "room")
+        for f in _DIFF_EXACT_FIELDS
         if s_data.get(f) != l_data.get(f)
     }
+    for f in _DIFF_COALESCE_FIELDS:
+        new_val = s_data.get(f)
+        if new_val is not None and new_val != l_data.get(f):
+            diffs[f] = {"old": l_data.get(f), "new": new_val}
+    return diffs
 
 
 def _build_summary(
@@ -81,17 +90,29 @@ def _build_summary(
 
 
 def _build_missing_items(
-    local: Dict[int, Dict[str, Any]], snap_by_id: Dict[int, Any], renum_old: set[int], missing_policy: str
+    conn: sqlite3.Connection, local: Dict[int, Dict[str, Any]], snap_by_id: Dict[int, Any],
+    renum_old: set[int], mode: str, missing_policy: str,
 ) -> List[Dict[str, Any]]:
-    return [
-        {
+    fk_ids: set[int] = set()
+    if mode == "replace":
+        existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        for tbl in ("loans", "reservations", "student_name_changes"):
+            if tbl in existing:
+                fk_ids.update(r[0] for r in conn.execute(f"SELECT DISTINCT student_id FROM {tbl}").fetchall())
+    items: List[Dict[str, Any]] = []
+    for lid, l in local.items():
+        if lid in snap_by_id or lid in renum_old or l.get("status") != "active":
+            continue
+        if mode == "replace":
+            target_status: Optional[str] = "transferred_out" if lid in fk_ids else None
+        else:
+            target_status = "transferred_out" if missing_policy == "mark_transferred_out" else l["status"]
+        items.append({
             "student_id": lid, "full_name": l["full_name"], "status": l["status"],
             "grade_level": l.get("grade_level"), "room": l.get("room"),
-            "target_status": "transferred_out" if missing_policy == "mark_transferred_out" else l["status"],
-        }
-        for lid, l in local.items()
-        if lid not in snap_by_id and lid not in renum_old and l.get("status") == "active"
-    ]
+            "target_status": target_status,
+        })
+    return items
 
 
 def _build_preview_payload(
@@ -101,7 +122,7 @@ def _build_preview_payload(
     renum = _collect_id_renumbered(snap["id_changes"], local)
     renum_new, renum_old = {r["new_id"] for r in renum}, {r["old_id"] for r in renum}
     new_s = [s for sid, s in snap_by_id.items() if sid not in local and sid not in renum_new]
-    missing = _build_missing_items(local, snap_by_id, renum_old, missing_policy)
+    missing = _build_missing_items(conn, local, snap_by_id, renum_old, mode, missing_policy)
     changed = [
         {"student_id": sid, "student_name": s["full_name"], "status_changed": "status" in diffs, "changes": diffs}
         for sid, s in snap_by_id.items() if sid in local and (diffs := _diff_fields(s, local[sid]))

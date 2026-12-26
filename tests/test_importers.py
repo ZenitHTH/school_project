@@ -386,7 +386,6 @@ def test_extract_workbook_snapshot_anomaly_warnings():
     assert any("เลขประจำตัวประชาชน" in w for w in warnings)
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: build_db.import_roster wipes students with FK=OFF, orphaning active loans")
 def test_import_roster_does_not_orphan_active_loans(tmp_path, migrated_db):
     from data.repositories import book_repo, loan_repo
 

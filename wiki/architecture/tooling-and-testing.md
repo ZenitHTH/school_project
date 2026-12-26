@@ -73,9 +73,8 @@ last_synced: b260b0c
 - **`README.md`**, **`AGENTS.md`**, **`CLAUDE.md`**: repo entrypoints and AI agent invariants.
 
 ## Known Caveats / Code Drift
-- **Strict `xfail` Bug Checklist (14 remaining after Wave 1/2a, baseline `600 passed, 14 xfailed`; 14 fixed from original 28)**:
+- **Strict `xfail` Bug Checklist (8 remaining after Wave 1/2a/2b, baseline `606 passed, 8 xfailed`; 20 fixed from original 28)**:
   - *Deferred (1)*: `book_transfer_service.py:234` `replace` wiping returned loans/paid fines — deferred policy decision (`test_book_transfer_service.py`).
-  - *Wave 2b — Student / Sync / Importers (6)*: `enrollment_service.promote_students` graduating unexpected grades (`test_student_service.py`); `student_sync_apply._refresh_aux_tables` wiping aux tables on SQLite replace (`test_student_sync_service.py`); `preview_student_sync` `target_status` mismatch for `keep` in replace mode (`test_student_sync_service.py`); `build_db.import_roster` `FK=OFF` orphaning active loans (`test_importers.py`); `xlsx_diff_importer` duplicate `student_id`s & missing `student_name_changes` audit (`test_xlsx_diff_importer.py`).
   - *Wave 3 — LAN (4)*: `BoothLanClient.is_database_empty()` returning `False` offline, `_list_payload` masking service failures as `200 ok=True []`, `_get_list` swallowing errors, and `LanDiscoveryResponder` serving unsigned bare replies when token is set (`test_booth_lan.py`).
   - *Wave 4 — QML / UI (3)*: `BarcodeGeneratorView.qml:354` & `BookActionDialogs.qml:226` calling sync `fetchIsbnMetadata` (`test_ui_isbn_scanning.py`); `StudentDetailView.qml` `selectedStudent !== null` treating `undefined` as selected (`test_ui_student.py`); `BulkPromotionView.qml:44` hardcoded BE `2567->2568` (`test_ui_student.py`).
 - `scripts/seed_demo.py` does not accept a DB path or persist data (only writes to `:memory:`).

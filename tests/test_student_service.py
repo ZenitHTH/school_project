@@ -149,7 +149,6 @@ def test_change_student_id_rejects_nonexistent_old_id(service_conn):
     assert cnt == 0
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: promote_students silently graduates any grade not in GRADE_MAP")
 def test_promote_students_does_not_graduate_unexpected_grade(service_conn):
     s_svc = StudentService(service_conn)
     e_svc = EnrollmentService(service_conn)

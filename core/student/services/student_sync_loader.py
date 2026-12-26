@@ -5,7 +5,7 @@ import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote
 
-from core.importers.build_db import extract_workbook_snapshot
+from core.importers.snapshot_extractor import extract_workbook_snapshot
 from core.importers.xlsx_validator import validate_xlsx_structure
 from core.shared.db_transfer import read_sqlite_bundle
 from core.shared.mock_qt import normalize_file_path

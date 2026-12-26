@@ -10,6 +10,18 @@ last_synced: b260b0c
 Recent architectural updates, refactorings, and knowledge ingestions are tracked here.
 Older entries (2026-10-01 through 2026-12-03, commit `b260b0c`) are preserved verbatim in [[wiki/logs/archive-2026|2026 Archive]].
 
+## [2026-12-26] fix | Wave 2b Student / Sync / Importers (`606 passed, 8 xfailed`)
+- **Closed 6/6 Wave 2b strict `xfail`s** across `core/student/services/` and `core/importers/` (20/28 total closed):
+  - `enrollment_service.py`: `promote_students` uses `elif curr_grade == "ม.6":` (rejects unexpected grades before mutation), catches `sqlite3.IntegrityError`, records activity via `record_activity()` inside the transaction.
+  - `student_sync_apply.py`: `_refresh_aux_tables` only wipes/reloads aux tables for `source_type == "school_xlsx"`; `_apply_id_changes` uses two-phase negative sentinel rewrite for cycles/swaps/chains.
+  - `student_sync_service.py`: `_diff_fields` covers full profile fields (incl. coalesce-aware `national_id`/`gender`); `_build_missing_items` reflects `replace` mode FK protection (`transferred_out` vs `None`).
+  - `student_sync_loader.py`: imports `extract_workbook_snapshot` directly from `core.importers.snapshot_extractor`.
+  - `build_db.py`: guards `import_roster` / `_run_import_transaction` against existing `loans`/`reservations`/`student_name_changes` before `FK=OFF` wipe; rejects missing/symlink/`.xls` paths; validates via `validate_xlsx_structure(..., require_grade_sheets=False, wb_sheet_names=...)`.
+  - `xlsx_diff_importer.py`: deduplicates duplicate `student_id` rows with warning; logs real name diffs to `student_name_changes`; reuses `student_sync_loader.normalize_year_ce`.
+  - `aux_sheet_parser.py`: parses retention sheet year dynamically (`^รายชื่อไม่ได้เลื่อนชั้นปี(\d{2})$` → `2500 + yy - 543`).
+  - `xlsx_validator.py`: fixed `sheets_elem is not None`; added `require_grade_sheets` and `wb_sheet_names` options.
+- **Verification**: Full suite **`.venv/bin/pytest tests/ -q --tb=short -rx`** → **`606 passed, 8 xfailed in 56.18s`**. Remaining 8 `xfail`s: Wave 3 LAN (4), Wave 4 QML (3), Deferred `book_transfer_service.replace` (1).
+
 ## [2026-12-26] fix | Wave 1 + Wave 2a + Real Window `StyledDialog.qml` (`600 passed, 14 xfailed`)
 - **Closed 14/28 strict `xfail`s** across `data/`, `core/shared/`, and `core/library/`:
   - **Data / Security / Settings (`data-shared`, 11 + 1 bonus `XPASS`)**: fail-closed `.pin_hash` check (`hmac.compare_digest`, no re-mint on existing DB), online `conn.backup()` with timestamped sidecar copy (no shared `.salt` overwrite), `sqlite_io` `required_tables` + row-count verification, `xlsx_io` per-XML (10 MB) + total uncompressed (50 MB) zip-bomb caps, `settings_service` range validation (`font_size 8..48`, `ui_scale 0.5..3.0`, non-blank `font_family`), `book_repo.update_book` ISBN uniqueness + legacy `category` sync, `book_repo.get_copy_by_barcode` `b.active = 1` ISBN fallback, `student_repo.change_student_id` `rowcount == 1` check (also flipped `test_student_service::test_change_student_id_rejects_nonexistent_old_id`), `data/sync/export.py` atomic write + committed `sync.export` log + full enrollment history/`seq_no`, `data/sync/diff.py` `(academic_year DESC, semester DESC, id DESC)` ordering, shared `data/repositories/_sql_utils.py::escape_like`, `loan_repo` `str(loan_id)`, `0007_trigram_fts.sql` comment fix.

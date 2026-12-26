@@ -262,7 +262,6 @@ def test_xlsx_diff_rollover_same_room_ce_year_and_prefix_update(conn):
     assert stu["full_name"] == "นายกิตติ สุขใจ"
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: calculate_xlsx_diff appends duplicate student_id rows without deduplication")
 def test_xlsx_diff_deduplicates_duplicate_student_ids(conn):
     dup_row = {
         "student_id": 888, "national_id": "111", "prefix": "นาย",
@@ -275,7 +274,6 @@ def test_xlsx_diff_deduplicates_duplicate_student_ids(conn):
     assert len(res.data["new_students"]) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: xlsx_diff_importer._apply_name_updates skips student_name_changes audit insert")
 def test_apply_xlsx_diff_logs_student_name_changes(conn):
     conn.execute(
         "INSERT INTO students (student_id, prefix, first_name, last_name, full_name, gender, status) "

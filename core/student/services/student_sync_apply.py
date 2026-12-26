@@ -32,12 +32,36 @@ _AUX_SPECS = (
 
 
 def _apply_id_changes(cur: sqlite3.Cursor, id_changes: List[Dict[str, Any]]) -> None:
+    if not id_changes:
+        return
+    existing_ids = {r[0] for r in cur.execute("SELECT student_id FROM students").fetchall()}
+    # Deduplicate by old_id (keep last) and skip no-ops or missing sources.
+    by_old: Dict[int, int] = {}
     for ic in id_changes:
         old_id, new_id = ic["old_id"], ic["new_id"]
-        has_old = cur.execute("SELECT 1 FROM students WHERE student_id = ?", (old_id,)).fetchone()
-        has_new = cur.execute("SELECT 1 FROM students WHERE student_id = ?", (new_id,)).fetchone()
-        if has_old and not has_new:
-            cur.execute("UPDATE students SET student_id = ? WHERE student_id = ?", (new_id, old_id))
+        if old_id != new_id and old_id in existing_ids:
+            by_old[old_id] = new_id
+    if not by_old:
+        return
+    # Skip targets occupied by unmoved rows or claimed by multiple old_ids.
+    target_counts: Dict[int, int] = {}
+    for new_id in by_old.values():
+        target_counts[new_id] = target_counts.get(new_id, 0) + 1
+    moving_old = set(by_old.keys())
+    applicable = [
+        (old_id, new_id)
+        for old_id, new_id in by_old.items()
+        if target_counts[new_id] == 1 and (new_id not in existing_ids or new_id in moving_old)
+    ]
+    if not applicable:
+        return
+    # Two-phase negative sentinel rewrite handles chains and swaps safely with ON UPDATE CASCADE.
+    base = min(0, min(existing_ids)) - 1
+    staged = [(old_id, base - idx, new_id) for idx, (old_id, new_id) in enumerate(applicable)]
+    for old_id, temp_id, _new_id in staged:
+        cur.execute("UPDATE students SET student_id = ? WHERE student_id = ?", (temp_id, old_id))
+    for _old_id, temp_id, new_id in staged:
+        cur.execute("UPDATE students SET student_id = ? WHERE student_id = ?", (new_id, temp_id))
 
 
 def _upsert_students(cur: sqlite3.Cursor, students: List[Dict[str, Any]]) -> None:
@@ -70,16 +94,15 @@ def _apply_enrollments(cur: sqlite3.Cursor, enrollments: List[Dict[str, Any]], v
             _upsert_enrollment_row(cur, enr)
 
 
-def _refresh_aux_tables(cur: sqlite3.Cursor, snap: Dict[str, Any], valid_ids: Set[int], mode: str) -> None:
-    if mode != "replace" and snap["source_type"] != "school_xlsx":
+def _refresh_aux_tables(cur: sqlite3.Cursor, snap: Dict[str, Any], valid_ids: Set[int]) -> None:
+    if snap["source_type"] != "school_xlsx":
         return
     for tbl, cols in _AUX_SPECS:
         cur.execute(f"DELETE FROM {tbl}")
-        if snap["source_type"] == "school_xlsx":
-            rows = [tuple(r.get(c) for c in cols) for r in snap["aux"].get(tbl, []) if r.get("student_id") in valid_ids]
-            if rows:
-                ph = ",".join("?" for _ in cols)
-                cur.executemany(f"INSERT INTO {tbl} ({','.join(cols)}) VALUES ({ph})", rows)
+        rows = [tuple(r.get(c) for c in cols) for r in snap["aux"].get(tbl, []) if r.get("student_id") in valid_ids]
+        if rows:
+            ph = ",".join("?" for _ in cols)
+            cur.executemany(f"INSERT INTO {tbl} ({','.join(cols)}) VALUES ({ph})", rows)
 
 
 def _apply_missing_policy(cur: sqlite3.Cursor, incoming_ids: Set[int], mode: str, missing_policy: str) -> None:
@@ -113,7 +136,7 @@ def execute_apply_tx(
         _upsert_students(cur, snap["students"])
         valid_ids = {r[0] for r in cur.execute("SELECT student_id FROM students").fetchall()}
         _apply_enrollments(cur, snap["enrollments"], valid_ids, mode)
-        _refresh_aux_tables(cur, snap, valid_ids, mode)
+        _refresh_aux_tables(cur, snap, valid_ids)
         _apply_missing_policy(cur, set(snap["students_by_id"].keys()), mode, missing_policy)
         _update_sync_state(cur, now_iso, snap["source_name"], backup_path)
         s = diff_data["summary"]
