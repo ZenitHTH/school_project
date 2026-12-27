@@ -600,6 +600,24 @@ def test_adapter_fetch_isbn_metadata_async_emits_signal_and_caches(tmp_path, mon
         app.processEvents()
 
 
+def test_isbn_cache_preserves_published_year():
+    conn = sqlite3.connect(":memory:")
+    try:
+        svc = IsbnLookupService(conn)
+        svc._save_metadata({
+            "isbn": "9786167706955",
+            "title": "Cached Book",
+            "author": "Author A",
+            "publisher": "Pub A",
+            "published_year": "2024",
+        })
+        hit = svc._query_cache("9786167706955")
+        assert hit is not None
+        assert hit["published_year"] == "2024"
+    finally:
+        conn.close()
+
+
 def test_isbn_service_does_not_call_qt_process_events(monkeypatch):
     import core.library.services.isbn_service as isbn_mod
 

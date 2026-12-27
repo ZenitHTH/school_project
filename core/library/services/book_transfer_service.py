@@ -64,7 +64,9 @@ def _norm_barcode(val: Any) -> str:
 
 def _book_match_key(title: Any, author: Any, isbn: Any) -> Tuple[str, Any]:
     norm_isbn = normalize_isbn(str(isbn)) if isbn is not None else ""
-    return ("isbn", norm_isbn) if norm_isbn else ("title_author", (_norm_text(title), _norm_text(author)))
+    if norm_isbn:
+        return ("isbn_title", (norm_isbn, _norm_text(title)))
+    return ("title_author", (_norm_text(title), _norm_text(author)))
 
 
 @catch_result(logger_name="smte.library.transfer", default_error="Export failed")
@@ -130,6 +132,16 @@ def _find_invalid_copy_statuses(src_copies: list[dict[str, Any]]) -> Optional[st
     return None
 
 
+def _count_unique_books(src_books: list[dict[str, Any]], seen_keys: set[Tuple[str, Any]]) -> int:
+    new_books = 0
+    for b in src_books:
+        key = _book_match_key(b.get("title"), b.get("author"), b.get("isbn"))
+        if key not in seen_keys:
+            seen_keys.add(key)
+            new_books += 1
+    return new_books
+
+
 def _compute_preview(conn: sqlite3.Connection, bundle: dict[str, list[dict[str, Any]]], mode: str) -> dict[str, Any]:
     src_cats = [c for c in bundle["categories"] if _norm_text(c.get("name"))]
     src_books = [b for b in bundle["books"] if _norm_text(b.get("title"))]
@@ -137,12 +149,13 @@ def _compute_preview(conn: sqlite3.Connection, bundle: dict[str, list[dict[str, 
     invalid_err = _find_invalid_copy_statuses(src_copies)
     if mode == "replace":
         blocker = invalid_err or _check_replace_blockers(conn)
-        return {"mode": mode, "new_categories": len(src_cats), "new_books": len(src_books), "updated_books": 0, "new_copies": len(src_copies), "skipped_copies": 0, "total_source_books": len(src_books), "total_source_copies": len(src_copies), "can_apply": blocker is None, "blocked_reason": blocker or ""}
+        new_books = _count_unique_books(src_books, set())
+        return {"mode": mode, "new_categories": len(src_cats), "new_books": new_books, "updated_books": len(src_books) - new_books, "new_copies": len(src_copies), "skipped_copies": 0, "total_source_books": len(src_books), "total_source_copies": len(src_copies), "can_apply": blocker is None, "blocked_reason": blocker or ""}
 
     local_cats = {_norm_text(r[0]) for r in conn.execute("SELECT name FROM categories").fetchall()}
     local_books = {_book_match_key(r["title"], r["author"], r["isbn"]) for r in conn.execute("SELECT title, author, isbn FROM books").fetchall()}
     local_copies = {_norm_barcode(r[0]) for r in conn.execute("SELECT barcode FROM book_copies WHERE barcode IS NOT NULL").fetchall()}
-    new_books = sum(1 for b in src_books if _book_match_key(b.get("title"), b.get("author"), b.get("isbn")) not in local_books)
+    new_books = _count_unique_books(src_books, set(local_books))
     new_copies = sum(1 for cp in src_copies if _norm_barcode(cp.get("barcode")) not in local_copies)
     return {"mode": mode, "new_categories": sum(1 for c in src_cats if _norm_text(c.get("name")) not in local_cats), "new_books": new_books, "updated_books": len(src_books) - new_books, "new_copies": new_copies, "skipped_copies": len(src_copies) - new_copies, "total_source_books": len(src_books), "total_source_copies": len(src_copies), "can_apply": invalid_err is None, "blocked_reason": invalid_err or ""}
 
@@ -177,7 +190,13 @@ def _resolve_categories(cur: sqlite3.Cursor, src_cats: list[dict[str, Any]]) -> 
 
 
 def _upsert_books(cur: sqlite3.Cursor, src_books: list[dict[str, Any]], cat_id_map: dict[Any, int], cat_name_map: dict[str, int]) -> tuple[dict[Any, int], int]:
-    local_books = {_book_match_key(r["title"], r["author"], r["isbn"]): r["book_id"] for r in cur.execute("SELECT book_id, title, author, isbn FROM books").fetchall()}
+    local_books = {
+        _book_match_key(r["title"], r["author"], r["isbn"]): (
+            r["book_id"],
+            1 if r["active"] in (1, True, "1") else 0,
+        )
+        for r in cur.execute("SELECT book_id, title, author, isbn, active FROM books").fetchall()
+    }
     book_id_map: dict[Any, int] = {}
     added = 0
     for b in src_books:
@@ -187,14 +206,18 @@ def _upsert_books(cur: sqlite3.Cursor, src_books: list[dict[str, Any]], cat_id_m
         cid = cat_id_map.get(b.get("category_id")) or cat_name_map.get(_norm_text(b.get("category")))
         cname = str(b.get("category") or "").strip() or None
         key = _book_match_key(title, b.get("author"), b.get("isbn"))
-        vals = (b.get("isbn"), title, b.get("author"), b.get("publisher"), cid, cname, b.get("shelf_location"), 1 if b.get("active", 1) in (1, True, "1") else 0)
+        incoming_active = 1 if b.get("active", 1) in (1, True, "1") else 0
         if key in local_books:
-            bid = local_books[key]
+            bid, existing_active = local_books[key]
+            merged_active = 1 if (existing_active == 1 or incoming_active == 1) else 0
+            vals = (b.get("isbn"), title, b.get("author"), b.get("publisher"), cid, cname, b.get("shelf_location"), merged_active)
             cur.execute("UPDATE books SET isbn=?, title=?, author=?, publisher=?, category_id=?, category=?, shelf_location=?, active=? WHERE book_id=?", (*vals, bid))
+            local_books[key] = (bid, merged_active)
         else:
+            vals = (b.get("isbn"), title, b.get("author"), b.get("publisher"), cid, cname, b.get("shelf_location"), incoming_active)
             cur.execute("INSERT INTO books (isbn, title, author, publisher, category_id, category, shelf_location, total_copies, active) VALUES (?,?,?,?,?,?,?,0,?)", vals)
             bid = cur.lastrowid
-            local_books[key] = bid
+            local_books[key] = (bid, incoming_active)
             added += 1
         if b.get("book_id") is not None:
             book_id_map[b["book_id"]] = bid

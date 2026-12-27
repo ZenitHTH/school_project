@@ -30,6 +30,7 @@ def split_name(raw_name):
     name = clean(str(raw_name)) if raw_name is not None and not isinstance(raw_name, str) else clean(raw_name)
     if not name:
         return None, None, None, None, None
+    name = re.sub(r"\s+", " ", name)
     name = name.replace("เด้กหญิง", "เด็กหญิง").replace("เด้กชาย", "เด็กชาย")
     prefix, rest = None, name
     for p in _SORTED_PREFIXES:
@@ -160,7 +161,7 @@ def parse_grade_workbook(file_path: str) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     try:
         for name in wb.sheetnames:
-            if name in GRADE_SHEETS:
+            if name.strip() in GRADE_SHEETS:
                 rows.extend(iter_grade_rows(wb[name]))
     finally:
         wb.close()

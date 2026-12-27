@@ -21,7 +21,7 @@ tests:
   - tests/test_ui_isbn_scanning.py
   - tests/test_ui_chulabook_detection.py
   - tests/test_ui_barcode_generator_fields.py
-last_synced: d995b7f
+last_synced: 19061d9
 ---
 
 # ISBN Lookup & Barcode Label Services
@@ -62,8 +62,8 @@ flowchart TD
 ### Local Lookup & `isbn_cache` (Migration `0012`)
 - **`_init_cache_table()`**: `isbn_cache` DDL is now tracked in `data/migrations/0012_isbn_cache.sql` (see [[wiki/database/schema|Database Schema]]). `IsbnLookupService.__init__` keeps an idempotent `CREATE TABLE IF NOT EXISTS isbn_cache (...)` fallback for unmigrated in-memory test DBs.
 - **`_lookup_local(isbn)`**:
-  1. `_query_books_table(isbn)` checks the authoritative `books` table first (`UPPER(REPLACE(REPLACE(isbn, '-', ''), ' ', '')) = ? AND title IS NOT NULL AND title != '' ORDER BY active DESC, book_id DESC LIMIT 1`) so librarian edits are never shadowed by stale cache entries.
-  2. `_query_cache(isbn)` falls back to `isbn_cache`.
+  1. `_query_books_table(isbn)` checks the authoritative `books` table first (`UPPER(REPLACE(REPLACE(isbn, '-', ''), ' ', '')) = ? AND title IS NOT NULL AND title != '' ORDER BY active DESC, book_id DESC LIMIT 1`) so librarian edits are never shadowed by stale cache entries (aligned with `book_repo.get_active_book_by_isbn` `ORDER BY book_id DESC`).
+  2. `_query_cache(isbn)` falls back to `isbn_cache` and returns `title`, `author`, `publisher`, and `published_year`.
 - **`_fetch_remote(isbn)`**: Submits `fetch_remote_providers(isbn, timeout=self.timeout)` to a class-level `ThreadPoolExecutor(max_workers=2)` and polls via `_wait_for_future` (pure Python `future.result(timeout=...)` + `time.sleep(0.005)`, zero `QCoreApplication.processEvents()` calls).
 - **Result API**: Uses `Ok`/`Err` from [[wiki/architecture/result-type|Result Type]] wrapped by `@catch_result(logger_name="smte.isbn", default_error="ISBN lookup failed")`.
 - **Logging**: Every lookup rejection, provider `miss`/`HIT`, elapsed time, HTTP failure, and retry warning logs to `smte.isbn` (see [[wiki/architecture/logging-and-diagnostics|Logging & System Diagnostics]]).
@@ -138,7 +138,7 @@ In Wave 5, `isbn_providers.py` (277L) was split into focused modules while prese
 
 - **Chulabook Missing Publisher**: `api.chulabook.com` returns `pbls_code` with no publisher name, so `parse_chulabook_detail` intentionally emits `publisher: ""`.
 - **Result API Split**: `isbn_service.py` and `chulabook_service.py` return `Ok`/`Err` (`.is_err()`/`.unwrap()`), whereas `catalog_service.py`, `loan_service.py`, `fine_service.py`, and `reservation_service.py` use `Result.success`/`Result.fail` (`.ok`/`.data`).
-- *(Resolved in Wave 4 / Wave 5: `BookRegistrationView.qml` — formerly `BarcodeGeneratorView.qml` — and `BookActionDialogs.qml` now invoke async `fetchIsbnMetadataAsync` with `BusyIndicator` wired to `onIsbnLookupCompleted`; `isbn_cache` DDL moved into `data/migrations/0012_isbn_cache.sql`.)*
+- *(Resolved in Wave 4 / Wave 5 / Real-Data Repair: `BookRegistrationView.qml` and `BookActionDialogs.qml` invoke async `fetchIsbnMetadataAsync` with monotonic `_isbn_req_seq` stale-response dropping and `"isbn"` payload checks, autofill-only clearing on ISBN change, title-mismatch guard before `saveExistingBookCopies`, and `_preserveOnReopen` reset semantics in `addBookDialog.onAboutToShow`; `isbn_cache` DDL moved into `data/migrations/0012_isbn_cache.sql` and `_query_cache` returns `published_year`.)*
 
 ---
 

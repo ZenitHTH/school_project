@@ -107,7 +107,8 @@ def validate_xlsx_structure(
 
     # Check required sheets
     if require_grade_sheets:
-        missing_sheets = [s for s in GRADE_SHEETS if s not in sheet_names]
+        stripped_sheets = {s.strip() for s in sheet_names}
+        missing_sheets = [s for s in GRADE_SHEETS if s not in stripped_sheets]
         if missing_sheets:
             return Result.fail(
                 f"This doesn't look like a student roster file — missing class sheet(s): {', '.join(missing_sheets)}"

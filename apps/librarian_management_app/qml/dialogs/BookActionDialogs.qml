@@ -13,6 +13,12 @@ Item {
     property var rootWindow: null
     property var dialogDuplicateBook: null
     property bool _awaitingDialogIsbnFetch: false
+    property string _dialogActiveFetchIsbn: ""
+    property string _dialogLastAutofilledIsbn: ""
+    property bool _dialogTitleAutofilled: false
+    property bool _dialogAuthorAutofilled: false
+    property bool _dialogApplyingAutofill: false
+    property bool _preserveOnReopen: false
 
     property alias addBookDialog: addBookDialog
     property alias newBookTitle: newBookTitle
@@ -169,9 +175,22 @@ Item {
         }
     }
 
-    function applyDialogAutofill(data) {
-        if (data.title) newBookTitle.text = data.title
-        if (data.author !== undefined) newBookAuthor.text = data.author
+    function _normalizeIsbn(input) {
+        return (input || "").replace(/[-\s]/g, "").toUpperCase()
+    }
+
+    function applyDialogAutofill(data, normIsbn) {
+        _dialogApplyingAutofill = true
+        if (data.title) {
+            newBookTitle.text = data.title
+            _dialogTitleAutofilled = true
+        }
+        if (data.author !== undefined) {
+            newBookAuthor.text = data.author
+            _dialogAuthorAutofilled = true
+        }
+        _dialogLastAutofilledIsbn = normIsbn || _normalizeIsbn(newBookIsbn.text)
+        _dialogApplyingAutofill = false
         if (!dialogDuplicateBook) {
             addBookStatusText.text = "✓ ดึงข้อมูลสำเร็จ"
         }
@@ -193,17 +212,36 @@ Item {
     }
 
     function _handleDialogIsbnResult(payload) {
+        var curIsbn = _normalizeIsbn(newBookIsbn.text)
+        var res = null
         try {
-            var res = JSON.parse(payload)
+            res = JSON.parse(payload)
+        } catch (e) {
+            if (!_dialogActiveFetchIsbn || _dialogActiveFetchIsbn === curIsbn) {
+                addBookStatusText.text = "✗ cannot fetch data"
+                _awaitingDialogIsbnFetch = false
+                _dialogActiveFetchIsbn = ""
+                btnDialogFetchIsbn.enabled = true
+            }
+            return
+        }
+        var respIsbn = _normalizeIsbn((res && res.isbn) ? res.isbn : ((res && res.data && res.data.isbn) ? res.data.isbn : ""))
+        if (respIsbn && respIsbn !== curIsbn) {
+            if (!_dialogActiveFetchIsbn || _dialogActiveFetchIsbn !== curIsbn) {
+                _awaitingDialogIsbnFetch = false
+                btnDialogFetchIsbn.enabled = true
+            }
+            return
+        }
+        try {
             if (res.ok && res.data) {
-                applyDialogAutofill(res.data)
+                applyDialogAutofill(res.data, respIsbn || curIsbn)
             } else {
                 addBookStatusText.text = res.error === "ลืมเปลี่ยนภาษา" ? "✗ ลืมเปลี่ยนภาษา" : "✗ cannot fetch data"
             }
-        } catch (e) {
-            addBookStatusText.text = "✗ cannot fetch data"
         } finally {
             _awaitingDialogIsbnFetch = false
+            _dialogActiveFetchIsbn = ""
             btnDialogFetchIsbn.enabled = true
         }
     }
@@ -218,6 +256,7 @@ Item {
     }
 
     function executeDialogFetch(rawIsbn) {
+        _dialogActiveFetchIsbn = _normalizeIsbn(rawIsbn)
         _awaitingDialogIsbnFetch = true
         btnDialogFetchIsbn.enabled = false
         addBookStatusText.text = "กำลังค้นหา..."
@@ -249,14 +288,23 @@ Item {
         standardButtons: Dialog.Ok | Dialog.Cancel
         width: Math.min(480, rootWindow ? rootWindow.width - 40 : 450)
         onAboutToShow: {
-            dialogDuplicateBook = null
-            if (addBookStatusText.text.indexOf("✗") !== -1) {
+            if (root._preserveOnReopen) {
+                root._preserveOnReopen = false
                 return
             }
+            root._awaitingDialogIsbnFetch = false
+            root._dialogActiveFetchIsbn = ""
+            root._dialogLastAutofilledIsbn = ""
+            root._dialogTitleAutofilled = false
+            root._dialogAuthorAutofilled = false
+            btnDialogFetchIsbn.enabled = true
+            dialogDuplicateBook = null
             addBookStatusText.text = ""
+            root._dialogApplyingAutofill = true
             newBookTitle.text = ""
             newBookAuthor.text = ""
             newBookIsbn.text = ""
+            root._dialogApplyingAutofill = false
             newBookBarcodes.text = "1"
             chkNoIsbn.checked = false
         }
@@ -269,6 +317,11 @@ Item {
                 objectName: "newBookTitle"
                 placeholderText: "ชื่อหนังสือ"
                 Layout.fillWidth: true
+                onTextChanged: {
+                    if (!root._dialogApplyingAutofill) {
+                        root._dialogTitleAutofilled = false
+                    }
+                }
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -299,6 +352,17 @@ Item {
                             addBookStatusText.text = ""
                         }
                         var clean = text.replace(/[-\s]/g, "")
+                        var curNorm = root._normalizeIsbn(text)
+                        if (root._dialogLastAutofilledIsbn !== "" && curNorm !== root._dialogLastAutofilledIsbn) {
+                            root._dialogApplyingAutofill = true
+                            if (root._dialogTitleAutofilled) newBookTitle.text = ""
+                            if (root._dialogAuthorAutofilled) newBookAuthor.text = ""
+                            root._dialogTitleAutofilled = false
+                            root._dialogAuthorAutofilled = false
+                            root._dialogLastAutofilledIsbn = ""
+                            root._dialogApplyingAutofill = false
+                            root.dialogDuplicateBook = null
+                        }
                         if (clean.length >= 10) {
                             root.checkDialogIsbnDuplicate(text)
                         } else if (clean.length < 10 && addBookStatusText.text.indexOf("⚠️") !== -1) {
@@ -342,6 +406,11 @@ Item {
                 objectName: "newBookAuthor"
                 placeholderText: "ผู้แต่ง"
                 Layout.fillWidth: true
+                onTextChanged: {
+                    if (!root._dialogApplyingAutofill) {
+                        root._dialogAuthorAutofilled = false
+                    }
+                }
             }
             StyledTextInput {
                 id: newBookBarcodes
@@ -402,6 +471,7 @@ Item {
                 }
             } else {
                 addBookStatusText.text = "✗ " + (res.error || "บันทึกหนังสือไม่สำเร็จ")
+                root._preserveOnReopen = true
                 addBookDialog.open()
             }
         }

@@ -112,3 +112,126 @@ def test_librarian_adapter_check_book_by_isbn10_case_insensitive(adapter_env):
     res = json.loads(adapter.checkBookByIsbn("019852663X"))
     assert res["ok"] is True and res["exists"] is True
     assert res["book"]["title"] == "ประวัติศาสตร์"
+
+
+# ---------------------------------------------------------------------------
+# 3. QML Regression Tests (Stale ISBN, Title Mismatch, Dialog Reset)
+# ---------------------------------------------------------------------------
+
+def _make_librarian_ui(tmp_path):
+    import os
+    import sys
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtQml import QQmlApplicationEngine
+    from PySide6.QtQuickControls2 import QQuickStyle
+
+    QQuickStyle.setStyle("Fusion")
+    app = QGuiApplication.instance() or QGuiApplication(sys.argv)
+    conn = get_connection(str(tmp_path / "qml_isbn_reg.sqlite"), pin="123456")
+    apply_migrations(conn)
+    adapter = LibrarianAdminAdapter(conn)
+    adapter.addBook("ฟิสิกส์พื้นฐาน", "978-616-01-0001-1", "ดร.สมชาย", "", "", "", "1")
+
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("librarianAdmin", adapter)
+    engine.addImportPath(os.path.abspath("apps"))
+    engine.load(os.path.abspath("apps/librarian_management_app/qml/Main.qml"))
+    assert engine.rootObjects()
+    window = engine.rootObjects()[0]
+    for _ in range(5):
+        app.processEvents()
+    return app, engine, window, adapter, conn
+
+
+def _teardown_librarian_ui(app, engine, conn):
+    for obj in engine.rootObjects():
+        dlg = obj.findChild(object, "firstLaunchDialog")
+        if dlg is not None:
+            dlg.setProperty("visible", False)
+        obj.close()
+    engine.deleteLater()
+    app.processEvents()
+    conn.close()
+
+
+def test_qml_mismatched_isbn_response_ignored(tmp_path):
+    app, engine, window, _adapter, conn = _make_librarian_ui(tmp_path)
+    try:
+        reg = window.findChild(object, "barcodeGenScreen")
+        reg.findChild(object, "genBookIsbn").setProperty("text", "9786160100097")
+        reg.findChild(object, "genBookTitle").setProperty("text", "ชื่อปัจจุบัน")
+        stale = json.dumps({
+            "ok": True,
+            "error": None,
+            "isbn": "9786160100080",
+            "data": {"isbn": "9786160100080", "title": "ชื่อผิดพลาด", "author": "ผู้แต่งผิด"},
+        })
+        reg._handleIsbnLookupResult(stale)
+        app.processEvents()
+        assert reg.findChild(object, "genBookTitle").property("text") == "ชื่อปัจจุบัน"
+
+        dialogs = window.findChild(object, "bookDialogs")
+        dialogs.findChild(object, "newBookIsbn").setProperty("text", "9786160100097")
+        dialogs.findChild(object, "newBookTitle").setProperty("text", "ชื่อในไดอะล็อก")
+        dialogs._handleDialogIsbnResult(stale)
+        app.processEvents()
+        assert dialogs.findChild(object, "newBookTitle").property("text") == "ชื่อในไดอะล็อก"
+    finally:
+        _teardown_librarian_ui(app, engine, conn)
+
+
+def test_qml_title_mismatch_blocks_duplicate_copy_add(tmp_path):
+    app, engine, window, _adapter, conn = _make_librarian_ui(tmp_path)
+    try:
+        reg = window.findChild(object, "barcodeGenScreen")
+        reg.findChild(object, "genBookIsbn").setProperty("text", "978-616-01-0001-1")
+        app.processEvents()
+        reg.findChild(object, "genBookTitle").setProperty("text", "หนังสือคนละเรื่อง")
+        reg.executeGenerateAndSave()
+        app.processEvents()
+
+        status = reg.findChild(object, "genStatusMessage").property("text")
+        assert "✗" in status and "ไม่ตรงกับรายการเดิม" in status
+        copy_count = conn.execute("SELECT COUNT(*) FROM book_copies").fetchone()[0]
+        assert copy_count == 1
+    finally:
+        _teardown_librarian_ui(app, engine, conn)
+
+
+def test_qml_add_book_dialog_reset_after_lookup_error_but_preserve_on_save_error(tmp_path):
+    app, engine, window, _adapter, conn = _make_librarian_ui(tmp_path)
+    try:
+        dlg = window.findChild(object, "addBookDialog")
+        title_in = window.findChild(object, "newBookTitle")
+        isbn_in = window.findChild(object, "newBookIsbn")
+        status_txt = window.findChild(object, "addBookStatusText")
+
+        # Lookup error (not save failure): reopening must clear stale fields and error text
+        title_in.setProperty("text", "ค้างจากรอบก่อน")
+        isbn_in.setProperty("text", "9786160100097")
+        status_txt.setProperty("text", "✗ cannot fetch data")
+        dlg.open()
+        app.processEvents()
+        assert title_in.property("text") == ""
+        assert isbn_in.property("text") == ""
+        assert status_txt.property("text") == ""
+        dlg.close()
+        app.processEvents()
+
+        # Save error on duplicate ISBN: must preserve fields and error text on reopen
+        title_in.setProperty("text", "ฟิสิกส์ซ้ำ")
+        isbn_in.setProperty("text", "978-616-01-0001-1")
+        dlg.open()
+        app.processEvents()
+        title_in.setProperty("text", "ฟิสิกส์ซ้ำ")
+        isbn_in.setProperty("text", "978-616-01-0001-1")
+        dlg.accept()
+        app.processEvents()
+        assert "✗" in status_txt.property("text")
+        assert title_in.property("text") == "ฟิสิกส์ซ้ำ"
+        dlg.close()
+        app.processEvents()
+    finally:
+        _teardown_librarian_ui(app, engine, conn)
+

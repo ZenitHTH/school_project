@@ -166,7 +166,7 @@ def test_books_merge_preserves_on_loan_copy_and_matches_normalized_isbn(tmp_path
     apply_migrations(dst)
     dst_cat = book_repo.add_category(dst, "คณิตศาสตร์")
     # Dashed ISBN + lowercase/dash barcode already present and on_loan
-    dst_bid = book_repo.add_book(dst, title="แคลคูลัสเดิม", author="อ.ก", isbn="978-616-0009", category_id=dst_cat)
+    dst_bid = book_repo.add_book(dst, title="แคลคูลัส", author="อ.ก", isbn="978-616-0009", category_id=dst_cat)
     dst.execute("INSERT INTO book_copies (book_id, barcode, status) VALUES (?, 'smte0000101', 'on_loan')", (dst_bid,))
     dst.commit()
 
@@ -249,3 +249,87 @@ def test_books_export_with_circulation_and_file_uri_and_null_thai_fields(tmp_pat
     assert row["author"] is None and row["isbn"] is None
     fresh.close()
     conn.close()
+
+
+def test_books_merge_and_replace_duplicate_isbn_and_active_preservation(tmp_path):
+    src = get_connection(str(tmp_path / "dup_src.sqlite"), pin="123456")
+    dst_db = tmp_path / "dup_dst.sqlite"
+    dst = get_connection(str(dst_db), pin="123456")
+    rep_db = tmp_path / "dup_rep.sqlite"
+    rep = get_connection(str(rep_db), pin="123456")
+    try:
+        apply_migrations(src)
+        apply_migrations(dst)
+        apply_migrations(rep)
+
+        cat_id = book_repo.add_category(src, "คณิตศาสตร์")
+        # Two distinct titles sharing the same ISBN must stay separate (legacy/raw DB rows)
+        b1 = book_repo.add_book(src, title="หนังสือคณิตเล่มหนึ่ง", author="ผู้แต่ง A", isbn="978-616-449-472-5", category_id=cat_id)
+        cur = src.execute(
+            "INSERT INTO books (isbn, title, author, publisher, category_id, total_copies, active) "
+            "VALUES (?, ?, ?, ?, ?, 0, 1)",
+            ("9786164494725", "หนังสือคณิตเล่มสอง", "ผู้แต่ง B", "สำนักพิมพ์", cat_id),
+        )
+        b2 = cur.lastrowid
+        # Intra-bundle duplicate (isbn, title): active=0 row must not disable active=1 row
+        src.execute(
+            "INSERT INTO books (isbn, title, author, publisher, category_id, total_copies, active) "
+            "VALUES (?, ?, ?, ?, ?, 0, 0)",
+            ("9786164494725", "หนังสือคณิตเล่มหนึ่ง", "ผู้แต่ง A", "สำนักพิมพ์", cat_id),
+        )
+        book_repo.add_copies(src, b1, barcodes=["DUP-001"])
+        book_repo.add_copies(src, b2, barcodes=["DUP-002"])
+        src.commit()
+
+        bundle = tmp_path / "dup_books.sqlite"
+        assert export_books_db(src, str(bundle), fmt="sqlite").is_ok()
+
+        # Merge into empty DB: preview counts must match apply counts
+        prev_merge = preview_books_import(dst, str(bundle), mode="merge")
+        assert prev_merge.is_ok(), prev_merge.error
+        pm = prev_merge.unwrap()
+        assert pm["new_books"] == 2
+        assert pm["updated_books"] == 1
+
+        res_merge = apply_books_import(dst, str(bundle), mode="merge", db_path=str(dst_db), actor="TEST")
+        assert res_merge.is_ok(), res_merge.error
+        assert res_merge.unwrap()["added_books"] == pm["new_books"]
+        assert dst.execute("SELECT COUNT(*) FROM books").fetchone()[0] == 2
+        statuses = {r["title"]: r["active"] for r in dst.execute("SELECT title, active FROM books").fetchall()}
+        assert statuses == {"หนังสือคณิตเล่มหนึ่ง": 1, "หนังสือคณิตเล่มสอง": 1}
+
+        # Existing active=1 book must stay active=1 even when incoming bundle only has active=0
+        inact_src = get_connection(str(tmp_path / "inact_src.sqlite"), pin="123456")
+        try:
+            apply_migrations(inact_src)
+            icat = book_repo.add_category(inact_src, "คณิตศาสตร์")
+            inact_src.execute(
+                "INSERT INTO books (isbn, title, author, publisher, category_id, total_copies, active) "
+                "VALUES (?, ?, ?, ?, ?, 0, 0)",
+                ("9786164494725", "หนังสือคณิตเล่มสอง", "ผู้แต่ง B", "", icat),
+            )
+            inact_src.commit()
+            inact_bundle = tmp_path / "inact_books.sqlite"
+            assert export_books_db(inact_src, str(inact_bundle), fmt="sqlite").is_ok()
+        finally:
+            inact_src.close()
+
+        res_keep = apply_books_import(dst, str(inact_bundle), mode="merge", db_path=str(dst_db), actor="TEST")
+        assert res_keep.is_ok(), res_keep.error
+        active_val = dst.execute("SELECT active FROM books WHERE title = 'หนังสือคณิตเล่มสอง'").fetchone()[0]
+        assert active_val == 1
+
+        # Replace mode preview also deduplicates intra-bundle duplicates
+        prev_rep = preview_books_import(rep, str(bundle), mode="replace")
+        assert prev_rep.is_ok(), prev_rep.error
+        pr = prev_rep.unwrap()
+        assert pr["new_books"] == 2
+        assert pr["updated_books"] == 1
+        res_rep = apply_books_import(rep, str(bundle), mode="replace", db_path=str(rep_db), actor="TEST")
+        assert res_rep.is_ok(), res_rep.error
+        assert res_rep.unwrap()["added_books"] == pr["new_books"]
+        assert rep.execute("SELECT COUNT(*) FROM books WHERE active = 1").fetchone()[0] == 2
+    finally:
+        src.close()
+        dst.close()
+        rep.close()

@@ -18,6 +18,11 @@ Rectangle {
     property int _lastPreviewBookId: -1
     property int _lastPreviewCount: -1
     property bool _awaitingIsbnFetch: false
+    property string _activeFetchIsbn: ""
+    property string _lastAutofilledIsbn: ""
+    property bool _titleAutofilled: false
+    property bool _authorAutofilled: false
+    property bool _applyingAutofill: false
     onCurrentGenModeChanged: updateGenPreview()
 
     property alias btnModeNewBook: btnModeNewBook
@@ -269,8 +274,22 @@ Rectangle {
             _cachedPreviewBookId = -1
             _lastPreviewBookId = -1
             genStatusMessage.text = "⚠️ พบหนังสือเดิมในระบบ: '" + res.book.title + "' (มีอยู่แล้ว " + res.book.total_copies + " เล่ม) - จะเป็นการเพิ่มเล่มใหม่"
-            if (!genBookTitle.text.trim() && res.book.title) genBookTitle.text = res.book.title
-            if (!genBookAuthor.text.trim() && res.book.author) genBookAuthor.text = res.book.author
+            _applyingAutofill = true
+            var dupApplied = false
+            if (!genBookTitle.text.trim() && res.book.title) {
+                genBookTitle.text = res.book.title
+                _titleAutofilled = true
+                dupApplied = true
+            }
+            if (!genBookAuthor.text.trim() && res.book.author) {
+                genBookAuthor.text = res.book.author
+                _authorAutofilled = true
+                dupApplied = true
+            }
+            if (dupApplied) {
+                _lastAutofilledIsbn = _normalizeIsbn(rawIsbn)
+            }
+            _applyingAutofill = false
         } else {
             duplicateBook = null
             _lastPreviewBookId = -1
@@ -286,9 +305,22 @@ Rectangle {
         return /^[0-9]+$/.test(clean) || (/^[0-9]{9}[xX]$/.test(clean))
     }
 
-    function applyAutofillMetadata(data) {
-        if (data.title) genBookTitle.text = data.title
-        if (data.author !== undefined) genBookAuthor.text = data.author
+    function _normalizeIsbn(input) {
+        return (input || "").replace(/[-\s]/g, "").toUpperCase()
+    }
+
+    function applyAutofillMetadata(data, normIsbn) {
+        _applyingAutofill = true
+        if (data.title) {
+            genBookTitle.text = data.title
+            _titleAutofilled = true
+        }
+        if (data.author !== undefined) {
+            genBookAuthor.text = data.author
+            _authorAutofilled = true
+        }
+        _lastAutofilledIsbn = normIsbn || _normalizeIsbn(genBookIsbn.text)
+        _applyingAutofill = false
         if (!duplicateBook) {
             genStatusMessage.text = "✓ ดึงข้อมูลสำเร็จ"
         }
@@ -311,17 +343,38 @@ Rectangle {
     }
 
     function _handleIsbnLookupResult(payload) {
+        var curIsbn = _normalizeIsbn(genBookIsbn.text)
+        var res = null
         try {
-            var res = JSON.parse(payload)
+            res = JSON.parse(payload)
+        } catch (e) {
+            if (!_activeFetchIsbn || _activeFetchIsbn === curIsbn) {
+                genStatusMessage.text = "✗ cannot fetch data"
+                _awaitingIsbnFetch = false
+                _activeFetchIsbn = ""
+                btnFetchIsbn.enabled = true
+                btnExecuteGenerate.enabled = true
+            }
+            return
+        }
+        var respIsbn = _normalizeIsbn((res && res.isbn) ? res.isbn : ((res && res.data && res.data.isbn) ? res.data.isbn : ""))
+        if (respIsbn && respIsbn !== curIsbn) {
+            if (!_activeFetchIsbn || _activeFetchIsbn !== curIsbn) {
+                _awaitingIsbnFetch = false
+                btnFetchIsbn.enabled = true
+                btnExecuteGenerate.enabled = true
+            }
+            return
+        }
+        try {
             if (!res.ok || !res.data) {
                 genStatusMessage.text = res.error === "ลืมเปลี่ยนภาษา" ? "✗ ลืมเปลี่ยนภาษา" : "✗ cannot fetch data"
                 return
             }
-            applyAutofillMetadata(res.data)
-        } catch (e) {
-            genStatusMessage.text = "✗ cannot fetch data"
+            applyAutofillMetadata(res.data, respIsbn || curIsbn)
         } finally {
             _awaitingIsbnFetch = false
+            _activeFetchIsbn = ""
             btnFetchIsbn.enabled = true
             btnExecuteGenerate.enabled = true
         }
@@ -337,6 +390,7 @@ Rectangle {
     }
 
     function executeIsbnFetch(rawIsbn) {
+        _activeFetchIsbn = _normalizeIsbn(rawIsbn)
         _awaitingIsbnFetch = true
         btnFetchIsbn.enabled = false
         btnExecuteGenerate.enabled = false
@@ -364,9 +418,15 @@ Rectangle {
     function clearRegistrationForm(savedBookId) {
         _cachedPreviewBookId = -1
         _lastPreviewBookId = -1
+        _activeFetchIsbn = ""
+        _lastAutofilledIsbn = ""
+        _titleAutofilled = false
+        _authorAutofilled = false
+        _applyingAutofill = true
         genBookTitle.text = ""
         genBookAuthor.text = ""
         genBookIsbn.text = ""
+        _applyingAutofill = false
         chkNoIsbnGen.checked = false
         genShelfLocation.text = ""
         genCopyCountInput.text = "1"
@@ -436,6 +496,11 @@ Rectangle {
         var isbn = chkNoIsbnGen.checked ? "" : genBookIsbn.text.trim()
         var existingBook = findExistingBookCandidate(isbn, title)
         if (existingBook) {
+            var existingTitle = (existingBook.title || "").trim()
+            if (title && existingTitle && title.toLowerCase() !== existingTitle.toLowerCase()) {
+                genStatusMessage.text = "✗ ชื่อหนังสือไม่ตรงกับรายการเดิมในระบบ ('" + existingTitle + "') กรุณาตรวจสอบ ISBN หรือชื่อหนังสือ"
+                return
+            }
             saveExistingBookCopies(existingBook, count)
             return
         }
@@ -577,7 +642,12 @@ Rectangle {
                                 Layout.fillWidth: true
                                 placeholderText: "เช่น ฟิสิกส์พื้นฐาน ม.1"
                                 selectByMouse: true
-                                onTextChanged: barcodeGenScreen.updateGenPreview()
+                                onTextChanged: {
+                                    if (!barcodeGenScreen._applyingAutofill) {
+                                        barcodeGenScreen._titleAutofilled = false
+                                    }
+                                    barcodeGenScreen.updateGenPreview()
+                                }
                             }
 
                             Text { text: "ผู้แต่ง (Author)"; font.bold: true; color: "#1e293b"; font.pixelSize: 13 }
@@ -587,7 +657,12 @@ Rectangle {
                                 Layout.fillWidth: true
                                 placeholderText: "ชื่อผู้แต่ง / คณะผู้จัดทำ"
                                 selectByMouse: true
-                                onTextChanged: barcodeGenScreen.updateGenPreview()
+                                onTextChanged: {
+                                    if (!barcodeGenScreen._applyingAutofill) {
+                                        barcodeGenScreen._authorAutofilled = false
+                                    }
+                                    barcodeGenScreen.updateGenPreview()
+                                }
                             }
 
                             Text { text: "ISBN จากสำนักพิมพ์"; font.bold: true; color: "#1e293b"; font.pixelSize: 13 }
@@ -622,6 +697,18 @@ Rectangle {
                                             genStatusMessage.text = ""
                                         }
                                         var clean = text.replace(/[-\s]/g, "")
+                                        var curNorm = barcodeGenScreen._normalizeIsbn(text)
+                                        if (barcodeGenScreen._lastAutofilledIsbn !== "" && curNorm !== barcodeGenScreen._lastAutofilledIsbn) {
+                                            barcodeGenScreen._applyingAutofill = true
+                                            if (barcodeGenScreen._titleAutofilled) genBookTitle.text = ""
+                                            if (barcodeGenScreen._authorAutofilled) genBookAuthor.text = ""
+                                            barcodeGenScreen._titleAutofilled = false
+                                            barcodeGenScreen._authorAutofilled = false
+                                            barcodeGenScreen._lastAutofilledIsbn = ""
+                                            barcodeGenScreen._applyingAutofill = false
+                                            barcodeGenScreen.duplicateBook = null
+                                            barcodeGenScreen._lastPreviewBookId = -1
+                                        }
                                         if (clean.length >= 10) {
                                             barcodeGenScreen.checkIsbnDuplicate(text.trim())
                                         } else if (clean.length < 10 && barcodeGenScreen.duplicateBook !== null) {

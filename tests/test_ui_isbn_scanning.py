@@ -225,3 +225,50 @@ def test_ui_isbn_views_use_async_lookup():
         assert "fetchIsbnMetadataAsync(" in src, f"{rel} does not call fetchIsbnMetadataAsync"
         assert "fetchIsbnMetadata(" not in src, f"{rel} still calls blocking fetchIsbnMetadata"
 
+
+def test_async_isbn_drops_stale_response_and_emits_latest_with_isbn(lib_ui, monkeypatch):
+    import json
+    import threading
+    import time
+
+    adapter = lib_ui["adapter"]
+    app = lib_ui["app"]
+    emitted = []
+    adapter.isbnLookupCompleted.connect(lambda payload: emitted.append(json.loads(payload)))
+
+    isbn_a = "9786160100028"
+    isbn_b = "9786160100035"
+    a_started = threading.Event()
+    release_a = threading.Event()
+
+    def _fake_remote(target_isbn, timeout=5.0):
+        if target_isbn == isbn_a:
+            a_started.set()
+            release_a.wait(timeout=2.0)
+            return {"isbn": isbn_a, "title": "หนังสือเก่า A", "author": "ผู้แต่ง A"}
+        return {"isbn": isbn_b, "title": "หนังสือใหม่ B", "author": "ผู้แต่ง B"}
+
+    monkeypatch.setattr(isbn_service, "fetch_remote_providers", _fake_remote)
+
+    adapter.fetchIsbnMetadataAsync(isbn_a)
+    assert a_started.wait(timeout=2.0), "worker A did not start"
+
+    adapter.fetchIsbnMetadataAsync(isbn_b)
+    deadline = time.time() + 2.0
+    while len(emitted) == 0 and time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+
+    release_a.set()
+    deadline = time.time() + 2.0
+    while adapter._isbn_workers and time.time() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    process_events(app)
+
+    assert len(emitted) == 1, f"Expected only B to emit, got: {emitted}"
+    assert emitted[0]["ok"] is True
+    assert emitted[0]["isbn"] == isbn_b
+    assert emitted[0]["data"]["title"] == "หนังสือใหม่ B"
+
+

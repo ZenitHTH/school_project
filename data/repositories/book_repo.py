@@ -48,6 +48,7 @@ def get_active_book_by_isbn(conn: sqlite3.Connection, isbn: Optional[str]) -> Op
         SELECT * FROM books
         WHERE active = 1
           AND UPPER(REPLACE(REPLACE(isbn, '-', ''), ' ', '')) = ?
+        ORDER BY book_id DESC
         LIMIT 1
     """
     return conn.execute(sql, (clean,)).fetchone()

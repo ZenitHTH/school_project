@@ -294,3 +294,66 @@ def test_apply_xlsx_diff_logs_student_name_changes(conn):
     assert cnt == 1
 
 
+def test_trailing_space_sheet_names_supported(conn, tmp_path):
+    import openpyxl
+    from core.importers.build_db import import_roster
+    from core.importers.roster_parser import parse_grade_workbook
+    from core.importers.snapshot_extractor import extract_workbook_snapshot
+    from core.importers.xlsx_validator import validate_xlsx_structure
+
+    wb = openpyxl.Workbook()
+    try:
+        ws_m1 = wb.active
+        ws_m1.title = "ม.1 "
+        ws_m1.append(["ชั้นมัธยมศึกษาปีที่ 1/1 ภาคเรียนที่ 1 ปีการศึกษา 2569"])
+        ws_m1.append(["ที่", "เลขประจำตัว", "ชื่อ - สกุล", "เลขประจำตัวประชาชน"])
+        ws_m1.append([1, 5001, "เด็กชาย  สมชาย   ใจดี", "1100100105001"])
+
+        for g in ("ม.2 ", "ม.3 ", "ม.4 ", "ม.5 ", "ม.6 "):
+            wb.create_sheet(title=g)
+
+        ws_out = wb.create_sheet(title="ย้ายออก ")
+        ws_out.append(["ที่", "รหัส", "ชื่อ", "เลขปชช", "ห้อง", "ปลายทาง", "วันที่", "หมายเหตุ"])
+        ws_out.append([1, 5002, "นายทดสอบ  ย้ายออก", "1100100105002", "1/1", "รร.อื่น", "01/06/2569", "ย้าย"])
+
+        xlsx_path = str(tmp_path / "trailing_spaces.xlsx")
+        wb.save(xlsx_path)
+
+        val = validate_xlsx_structure(xlsx_path)
+        assert val.ok, val.error
+        assert "ม.1 " in val.data["sheets"]
+
+        parsed = parse_grade_workbook(xlsx_path)
+        assert len(parsed) == 1
+        assert parsed[0]["student_id"] == 5001
+        assert parsed[0]["full_name"] == "เด็กชาย สมชาย ใจดี"
+
+        loaded = openpyxl.load_workbook(xlsx_path, read_only=True, data_only=True)
+        try:
+            snap, _warnings = extract_workbook_snapshot(loaded)
+        finally:
+            loaded.close()
+        assert 5001 in snap["students_by_id"]
+        assert snap["students_by_id"][5001]["full_name"] == "เด็กชาย สมชาย ใจดี"
+        assert len(snap["transfers_out"]) == 1
+        assert snap["transfers_out"][0]["student_id"] == 5002
+        assert snap["students_by_id"][5002]["status"] == "transferred_out"
+
+        imp = import_roster(xlsx_path, conn=conn)
+        assert imp.ok, imp.error
+        assert imp.data["students"] == 2
+        assert imp.data["transfers_out"] == 1
+        row = conn.execute("SELECT full_name FROM students WHERE student_id = 5001").fetchone()
+        assert row["full_name"] == "เด็กชาย สมชาย ใจดี"
+    finally:
+        wb.close()
+
+
+def test_split_name_collapses_internal_whitespace():
+    from core.importers.roster_parser import split_name
+
+    assert split_name("เด็กชาย  สมชาย   ใจดี") == ("เด็กชาย", "สมชาย", "ใจดี", "เด็กชาย สมชาย ใจดี", "M")
+    assert split_name("น.ส.จารุวรรณ  อ่องยิ่ง") == ("น.ส.", "จารุวรรณ", "อ่องยิ่ง", "น.ส.จารุวรรณ อ่องยิ่ง", "F")
+    assert split_name("เด้กหญิงอรริชา\t\tมานุช") == ("เด็กหญิง", "อรริชา", "มานุช", "เด็กหญิงอรริชา มานุช", "F")
+
+

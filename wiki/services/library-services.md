@@ -15,7 +15,7 @@ tests:
   - tests/test_book_transfer_adapter.py
   - tests/test_db_transfer_core.py
   - tests/test_ui_db_transfer.py
-last_synced: b260b0c
+last_synced: 19061d9
 ---
 
 # Library Services (`core/library/`)
@@ -117,11 +117,12 @@ Orchestrates checksummed `.sqlite` and `.xlsx` export, non-mutating diff preview
   - Writes `.sqlite` bundle (`build_manifest("books", 10, rows_by_table)`) or `.xlsx` workbook.
 - **`preview_books_import(conn, input_path, mode="merge")`**:
   - Loads `.sqlite`/`.db` (`read_sqlite_bundle(expected_domain="books")`) or `.xlsx` (`read_xlsx_bundle`).
-  - In `merge` mode: matches categories by lowercase name, books by `_normalize_isbn` or fallback `(title, author)`, copies by dash-stripped lowercase barcode.
+  - `_book_match_key` matches by `("isbn_title", (norm_isbn, _norm_text(title)))` when `norm_isbn` is non-empty, else `("title_author", (_norm_text(title), _norm_text(author)))`, keeping distinct titles sharing an ISBN separate.
+  - `_compute_preview` tracks `seen_keys` in both `merge` (seeded from `local_books`) and `replace` (seeded empty) so intra-bundle duplicates count as `updated_books` and `preview.new_books == apply.added_books`.
   - In `replace` mode: checks `_check_replace_blockers` (active/overdue `loans`, unpaid `fines`, `waiting`/`ready` `reservations`).
 - **`apply_books_import(conn, input_path, mode="merge", db_path="", actor="ADMIN")`**:
   - Runs `_check_replace_blockers` if `replace`, then creates a pre-import backup (`create_pre_import_backup`) when file-backed.
-  - Inside `with conn:`: if `replace`, deletes all 7 tables (`fines`, `loans`, `reservations`, `book_copy_status_log`, `book_copies`, `books`, `categories`); then runs `_resolve_categories`, `_upsert_books`, and `_upsert_copies` (coerces imported `on_loan` copies to `available`, never overwrites local `on_loan` copies, recomputes `books.total_copies`), and logs `library.import_<mode>` via `record_activity`.
+  - Inside `with conn:`: if `replace`, deletes all 7 tables (`fines`, `loans`, `reservations`, `book_copy_status_log`, `book_copies`, `books`, `categories`); then runs `_resolve_categories`, `_upsert_books` (tracking `(book_id, active)` per key and preserving `active=1` via `merged_active = 1 if (existing_active == 1 or incoming_active == 1) else 0` so `active=0` never disables an active book), and `_upsert_copies` (coerces imported `on_loan` copies to `available`, never overwrites local `on_loan` copies, recomputes `books.total_copies`), and logs `library.import_<mode>` via `record_activity`.
 - **Save-dialog extension guard (`b260b0c`)**: `apps/common_qml/DatabaseTransferCard.qml` sets `defaultSuffix` and appends `.xlsx`/`.sqlite` in `acceptExportPath`, and `LibrarianAdminAdapter._validate_output_path` auto-appends `allowed_exts[0]` when a filename has no extension. See [[wiki/apps/common-qml|Common QML Components]].
 
 ---

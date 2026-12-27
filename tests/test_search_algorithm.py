@@ -123,4 +123,49 @@ def test_book_search_short_query_fallback(conn):
     assert res_chem[0]["title"] == "เคมีพื้นฐาน"
 
 
+def test_double_space_full_name_and_multitoken_search(conn):
+    from data.repositories import student_repo
+
+    conn.execute(
+        "INSERT INTO students (student_id, full_name, first_name, last_name, status) "
+        "VALUES (6001, 'นายทดสอบ  ใจดี', 'ทดสอบ', 'ใจดี', 'active')"
+    )
+    conn.execute(
+        "INSERT INTO students (student_id, full_name, first_name, last_name, status) "
+        "VALUES (6002, 'เด็กชายก ขทดสอบ', 'ก', 'ขทดสอบ', 'active')"
+    )
+    conn.execute(
+        "INSERT INTO students (student_id, full_name, first_name, last_name, status) "
+        "VALUES (6003, 'นางสาวเอ บี', 'เอ', 'บี', 'active')"
+    )
+    conn.execute(
+        "INSERT INTO students (student_id, full_name, first_name, last_name, status) "
+        "VALUES (6004, 'เด็กชายสม\"เดช ใจ\"ดี', 'สม\"เดช', 'ใจ\"ดี', 'active')"
+    )
+    conn.commit()
+
+    svc = StudentService(conn)
+    # Single-space query and pasted double-space full_name both match double-space row
+    for q in ["ทดสอบ ใจดี", "นายทดสอบ  ใจดี"]:
+        res = svc.search(q)
+        assert res.ok
+        assert [r["student_id"] for r in res.data] == [6001]
+        assert student_repo.count_students(conn, query=q) == 1
+
+    # Mixed multi-token query with a <3-char token
+    rows_mixed = student_repo.search_students(conn, query="ก ขทดสอบ")
+    assert [r["student_id"] for r in rows_mixed] == [6002]
+    assert student_repo.count_students(conn, query="ก ขทดสอบ") == 1
+
+    # All-<3-char multi-token query
+    rows_short = student_repo.search_students(conn, query="เอ บี")
+    assert [r["student_id"] for r in rows_short] == [6003]
+    assert student_repo.count_students(conn, query="เอ บี") == 1
+
+    # Multi-token query containing quote characters does not trigger FTS5 syntax error
+    rows_quote = student_repo.search_students(conn, query='สม"เดช ใจ"ดี')
+    assert [r["student_id"] for r in rows_quote] == [6004]
+
+
+
 

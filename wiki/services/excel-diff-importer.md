@@ -12,7 +12,7 @@ tests:
   - tests/test_xlsx_diff_importer.py
   - tests/test_security_rce.py
   - tests/test_repositories.py
-last_synced: d995b7f
+last_synced: 19061d9
 ---
 
 # Excel Roster Parser, Snapshot Extractor & Diff Importer (`core/importers/`)
@@ -43,7 +43,7 @@ flowchart LR
 ## 2. Structural Validation (`core/importers/xlsx_validator.py`)
 - **`validate_xlsx_structure(file_path) -> Result`**:
   - Checks file existence; reads sheet names via `openpyxl.load_workbook(..., read_only=True)` when installed, otherwise falls back to `zipfile` + `xl/workbook.xml` parsed with `xml.etree.ElementTree` capped at `_MAX_WORKBOOK_XML_BYTES` (10 MB).
-  - Requires all six `GRADE_SHEETS` (`ม.1`–`ม.6`).
+  - Requires all six `GRADE_SHEETS` (`ม.1`–`ม.6`), matched after `.strip()` (handling trailing-space sheet names like `'ม.1 '`..`'ม.6 '`) while returning original `sheet_names`.
 - **`validate_sqlite_file(file_path, conn=None) -> Result`**:
   - Opens read-only URI (`?mode=ro`) with `PRAGMA trusted_schema = OFF`.
   - Excludes views and `CREATE VIRTUAL TABLE` entries; requires 7 regular tables (`students`, `enrollments`, `room_changes`, `transfers_out`, `transfers_in`, `leave_of_absence`, `retentions`) plus `students.{student_id,full_name}`.
@@ -55,16 +55,16 @@ flowchart LR
 
 ## 3. Shared Roster Parser (`core/importers/roster_parser.py`)
 Pure read-only parser with zero `core/` or `data/` imports (lazy-imports `openpyxl` inside `parse_grade_workbook`).
-- **Streaming**: `parse_grade_workbook(file_path)` opens `.xlsx` with `read_only=True, data_only=True`, iterates `GRADE_SHEETS` (`ม.1`–`ม.6`) via `iter_grade_rows(ws)`, and closes `wb` in `finally`.
+- **Streaming**: `parse_grade_workbook(file_path)` opens `.xlsx` with `read_only=True, data_only=True`, matches `name.strip() in GRADE_SHEETS` (`ม.1`–`ม.6`) while indexing `wb[name]`, iterates via `iter_grade_rows(ws)`, and closes `wb` in `finally`.
 - **Numbers & IDs**: `to_int(val)` handles `int`, finite `float`, digit strings, and `"123.0"`; `clean_national_id(val)` strips trailing `.0` from integral floats.
-- **Name Splitting & Typo Fix**: `PREFIXES` covers `"เด็กชาย"`, `"เด็กหญิง"`, `"นางสาว"`, `"น.ส."`, `"นาย"`, `"นาง"`, `"ด.ช."`, `"ด.ญ."` (`MALE_PREFIXES` / `FEMALE_PREFIXES`). `split_name(raw_name)` normalizes `"เด้กหญิง"` → `"เด็กหญิง"` and `"เด้กชาย"` → `"เด็กชาย"` before splitting `prefix`, `first_name`, `last_name`, `full_name`, and `gender` (`"M"` / `"F"`).
+- **Name Splitting & Typo Fix**: `PREFIXES` covers `"เด็กชาย"`, `"เด็กหญิง"`, `"นางสาว"`, `"น.ส."`, `"นาย"`, `"นาง"`, `"ด.ช."`, `"ด.ญ."` (`MALE_PREFIXES` / `FEMALE_PREFIXES`). `split_name(raw_name)` normalizes `"เด้กหญิง"` → `"เด็กหญิง"` and `"เด้กชาย"` → `"เด็กชาย"` and collapses internal whitespace (`re.sub(r"\s+", " ", name)`) before splitting `prefix`, `first_name`, `last_name`, `full_name`, and `gender` (`"M"` / `"F"`).
 - **Header Metadata & CE Year**: `_parse_header_meta(header)` extracts grade/room (`TITLE_RE`), year (`YEAR_RE`, BE `> 2400` → `year - 543`), semester (`SEM_RE`), and `track` (stripping `"รายชื่อนักเรียน"`, `"ภาคเรียนที่"`, and `ROOM_TOKEN_RE` tokens).
 - **Dates**: `normalize_date(val)` handles `datetime`/`date`, positive finite Excel serial numbers (`0 < val < 2958465`, `_EXCEL_EPOCH = 1899-12-30`), and `DD/MM/YYYY` strings via `_format_ymd` (BE `> 2400` → CE ISO date).
 
 ---
 
 ## 4. Auxiliary Sheet Parser (`core/importers/aux_sheet_parser.py`)
-Consumes `roster_parser.{clean,clean_national_id,col,normalize_date,to_int}`. `extract_all_aux_sheets(wb, nid_owners, warnings)` parses optional worksheets when present:
+Consumes `roster_parser.{clean,clean_national_id,col,normalize_date,to_int}`. `extract_all_aux_sheets(wb, nid_owners, warnings)` matches sheet names via a `s.strip() -> s` `sheet_map` (handling trailing spaces while indexing `wb[raw_name]`, including `_RETENTION_SHEET_RE.match(name.strip())`) and parses optional worksheets when present:
 - **Transfers Out** (`TRANSFER_OUT_SHEETS`): `("ย้ายออก", 1)`, `("ย้ายออกส่งเขต1", 3)`, `("ย้ายออกส่งเขต (2)", 3)` (second element is `header_rows`). Warns on duplicate `student_id`.
 - **Transfers In**: `"ย้ายเข้า"` (`min_row=4`, prefers `new_id` over `old_id`).
 - **Room Changes**: `"ย้ายห้อง"` (`min_row=5`, warns on count of skipped rows that have a name but no `student_id`).
@@ -78,7 +78,7 @@ Consumes `roster_parser.{clean,clean_national_id,col,normalize_date,to_int}`. `e
 
 ### 5.1 `core/importers/snapshot_extractor.py`
 `extract_workbook_snapshot(wb) -> Tuple[Dict[str, Any], List[str]]`:
-1. `_collect_grade_rows`: iterates `ม.1`–`ม.6`, warns on duplicate `student_id` or `national_id` anomalies, and computes `active_ids` (students present in the latest `(academic_year, semester)`).
+1. `_collect_grade_rows`: builds a `s.strip() -> s` `sheet_map`, iterates `ม.1`–`ม.6` via `wb[sheet_map[name]]`, reports stripped `name` in warnings, warns on duplicate `student_id` or `national_id` anomalies, and computes `active_ids` (students present in the latest `(academic_year, semester)`).
 2. `aux_sheet_parser.extract_all_aux_sheets`: collects all 5 aux lists plus `(student_id, national_id, raw_name)` `hints`.
 3. `_build_students_map`: sources names from grade sheets first; aux `hints` only insert students missing from grade sheets and never overwrite existing grade-sheet names (`national_id` uses fallback preservation).
 4. `_dedupe_enrollments`: deduplicates on `(student_id, academic_year, semester, grade_level, room)`.
@@ -91,7 +91,7 @@ Consumes `roster_parser.{clean,clean_national_id,col,normalize_date,to_int}`. `e
 - Serves as a **re-export facade** (`__all__`) for core `roster_parser` / `snapshot_extractor` symbols plus `parse_grade_sheet` (retained for rollback test coverage in `tests/test_importers.py:128`). The 7 dead legacy `parse_*` helpers (`parse_transfers_out`, `parse_transfers_in`, `parse_room_changes`, `parse_leave`, `parse_retentions_69`, `parse_retentions_68`, `parse_repeat_room`) and `_insert_aux` were removed in Wave 5.
 - **`import_roster(xlsx_path, conn=None, db_path=None) -> Result`**:
   - Opens workbook `read_only=True, data_only=True`.
-  - Sets `PRAGMA foreign_keys = OFF`, runs `with conn:` wiping 7 tables (`retentions`, `leave_of_absence`, `transfers_in`, `transfers_out`, `room_changes`, `enrollments`, `students`), runs `extract_workbook_snapshot` (with a monkeypatch guard if `parse_grade_sheet` is replaced), writes all rows via `_write_snapshot`, attaches anomaly warnings, and restores `PRAGMA foreign_keys = ON` + `wb.close()` in `finally`.
+  - Sets `PRAGMA foreign_keys = OFF`, runs `with conn:` wiping 7 tables (`retentions`, `leave_of_absence`, `transfers_in`, `transfers_out`, `room_changes`, `enrollments`, `students`), runs `extract_workbook_snapshot` (with a `sheet_map`-aware monkeypatch guard if `parse_grade_sheet` is replaced), writes all rows via `_write_snapshot`, attaches anomaly warnings, and restores `PRAGMA foreign_keys = ON` + `wb.close()` in `finally`.
 - CLI entrypoint (`__main__`): `python -m core.importers.build_db [xlsx_path] [db_path]` (defaults: `default.profraw.xlsx` → `school.sqlite`).
 - App callers:
   - `apps/student_management_app/adapters/roster_import_helper.py`: `execute_safe_roster_import` (validates + checks `check_live_data_exists` before calling `import_roster`) and `execute_forced_roster_import` (skips live-data check). Records `first_launch_done = '1'` in `sync_state` and logs `student.import_xlsx`.

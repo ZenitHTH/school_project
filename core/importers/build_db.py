@@ -66,9 +66,12 @@ def _apply_snapshot_to_db(wb, cur) -> List[str]:
     for t in _TABLES:
         cur.execute(f"DELETE FROM {t};")
     if parse_grade_sheet is not _PARSE_GRADE_SHEET_ORIG:
+        sheet_map: Dict[str, str] = {}
+        for s in wb.sheetnames:
+            sheet_map.setdefault(s.strip(), s)
         for name in GRADE_SHEETS:
-            if name in wb.sheetnames:
-                parse_grade_sheet(wb[name], cur)
+            if name in sheet_map:
+                parse_grade_sheet(wb[sheet_map[name]], cur)
     snap, warnings = extract_workbook_snapshot(wb)
     _write_snapshot(cur, snap)
     return warnings

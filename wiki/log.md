@@ -2,13 +2,20 @@
 owners:
   - wiki/log.md
   - wiki/logs/archive-2026.md
-last_synced: d995b7f
+last_synced: 19061d9
 ---
 
 # Wiki Revision Log
 
 Recent architectural updates, refactorings, and knowledge ingestions are tracked here.
 Older entries (2026-10-01 through 2026-12-03, commit `b260b0c`) are preserved verbatim in [[wiki/logs/archive-2026|2026 Archive]].
+
+## [2026-12-27] fix | Real-Data Repair Wave (`623 passed, 1 xfailed`)
+- **Importers (`student-importer`)**: Matched grade/aux sheet names using `.strip()` while indexing `wb[raw_name]` across `roster_parser.py`, `snapshot_extractor.py`, `xlsx_validator.py`, `build_db.py`, and `aux_sheet_parser.py`; collapsed internal whitespace in `roster_parser.split_name`.
+- **Student Search & Book Repo (`data-shared`)**: Updated `student_repo._build_student_search_clauses` for multi-token queries (AND-joined escaped FTS5 trigram phrases for `>=3`-char tokens + `full_name LIKE` for `<3`-char tokens, matching legacy double-space rows); added `ORDER BY book_id DESC` to `book_repo.get_active_book_by_isbn` matching `IsbnLookupService._query_books_table`.
+- **Book Transfer & ISBN Cache (`library-network`)**: Keyed `book_transfer_service._book_match_key` on `("isbn_title", (norm_isbn, _norm_text(title)))`, added `seen_keys` dedupe in `_compute_preview` (`preview == apply` in `merge` and `replace`), preserved `active=1` during `_upsert_books`, and returned `published_year` from `isbn_service._query_cache`.
+- **Async ISBN & QML Guards (`apps-ui`)**: Added monotonic `_isbn_req_seq` + `"isbn"` payload checks in `librarian_admin_adapter.fetchIsbnMetadataAsync`; added mismatched-ISBN ignore, autofill-only clearing, title-mismatch duplicate guard in `BookRegistrationView.qml`, and `_preserveOnReopen` reset semantics in `BookActionDialogs.qml`.
+- **Verification**: Full suite **`.venv/bin/pytest tests/`** → **`623 passed, 1 xfailed in 58.29s`** (only deferred `test_books_replace_preserves_returned_loans_and_paid_fines`). Real-data E2E passed (`2,818` students / `2,637` enrollments with untrimmed `'ม.1 '..'ม.6 '` sheets, `0` stored double spaces, `0/100` full-name search failures, `1234.sqlite` preview==apply `257` books / `501` copies, `active=1` preserved, `checkBookByIsbn == fetchIsbnMetadata`, `17/17` borrow/return checks).
 
 ## [2026-12-27] refactor | Wave 4.5 Shared QML Components & Wave 5 Clean Code (pytest count pending)
 - **Wave 4.5 (`apps/common_qml/`)**: Added `StatusBadge.qml`, `SurfaceCard.qml`, `LabeledField.qml`, `EmptyStateView.qml`, `AppFileDialog.qml`, and `AdapterHelper.js` (`getActiveAdapter`, `safeParseJson`); registered in `qmldir` and `tests/test_qml_loads.py`. Eliminated all 20 empty `catch (e) {}` blocks in QML. Adopted across `SettingsView`, `SystemLogPanel`, `SettingsLanClientCard`, `StudentDetailView`, `LanSettingsDialog`, and both admin `Main.qml` files.

@@ -52,6 +52,22 @@ def _build_student_search_clauses(
             # ID suffix matching, national_id strictly excluded
             where_conditions.append("CAST(s.student_id AS TEXT) LIKE ? ESCAPE '\\'")
             where_params.append(f"%{_escape_like(clean_query)}")
+        elif " " in clean_query:
+            tokens = [t for t in clean_query.split() if t]
+            fts_tokens = [t for t in tokens if len(t) >= 3]
+            short_tokens = [t for t in tokens if len(t) < 3]
+            if fts_tokens:
+                fts_query = " AND ".join(
+                    '"' + tok.replace('"', '""') + '"' for tok in fts_tokens
+                )
+                join_clauses.append(
+                    "INNER JOIN (SELECT rowid, rank FROM students_fts WHERE students_fts MATCH ?) fts ON fts.rowid = s.student_id"
+                )
+                join_params.append(fts_query)
+                order_clause = "ORDER BY fts.rank ASC, s.student_id ASC"
+            for tok in short_tokens:
+                where_conditions.append("s.full_name LIKE ? ESCAPE '\\'")
+                where_params.append(f"%{_escape_like(tok)}%")
         elif len(clean_query) < 3:
             # Short query fallback: LIKE on full_name
             where_conditions.append("s.full_name LIKE ? ESCAPE '\\'")

@@ -3,7 +3,7 @@ owners:
   - wiki/
   - AGENTS.md
   - CLAUDE.md
-last_synced: d995b7f
+last_synced: 19061d9
 ---
 
 # LLM Wiki Index — School Project (SMTE)
@@ -11,7 +11,7 @@ last_synced: d995b7f
 Welcome to the internal, persistent knowledge base for the **School Project (SMTE)**.
 This wiki synthesizes all architecture, database schemas, core business logic, UI adapters, shared components, and developer tooling into concise, interlinked pages. Consult these pages first before scanning raw source files.
 
-> **Version**: `1.3.3` (`VERSION`) | **Baseline**: branch `dev`, HEAD `d995b7f` (+ Wave 4.5/5 working tree synced)
+> **Version**: `1.3.3` (`VERSION`) | **Baseline**: branch `dev`, HEAD `19061d9` (+ Real-Data Repair Wave synced)
 
 ---
 

@@ -31,9 +31,12 @@ def _resolve_status(
 def _collect_grade_rows(
     wb, nid_owners: Dict[str, int], warnings: List[str]
 ) -> Tuple[List[Dict[str, Any]], Set[int], Optional[Tuple[int, int]]]:
-    grade_rows, seen_ids, sheets = [], set(), set(wb.sheetnames)
-    for name in (n for n in GRADE_SHEETS if n in sheets):
-        for r in iter_grade_rows(wb[name]):
+    grade_rows, seen_ids = [], set()
+    sheet_map: Dict[str, str] = {}
+    for s in wb.sheetnames:
+        sheet_map.setdefault(s.strip(), s)
+    for name in (n for n in GRADE_SHEETS if n in sheet_map):
+        for r in iter_grade_rows(wb[sheet_map[name]]):
             sid = r["student_id"]
             if sid in seen_ids:
                 warnings.append(f"พบรหัสนักเรียนซ้ำในชีต {name}: {sid}")

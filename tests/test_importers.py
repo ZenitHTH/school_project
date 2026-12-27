@@ -270,8 +270,8 @@ def test_roster_parser_handles_string_ids_prefixes_tracks_and_be_serial_dates():
     assert to_int("33512") == 33512
     assert to_int(33512.0) == 33512
     assert to_int(True) is None
-    assert split_name("น.ส.จารุวรรณ  อ่องยิ่ง") == ("น.ส.", "จารุวรรณ", "อ่องยิ่ง", "น.ส.จารุวรรณ  อ่องยิ่ง", "F")
-    assert split_name("เด้กหญิงอรริชา  มานุช") == ("เด็กหญิง", "อรริชา", "มานุช", "เด็กหญิงอรริชา  มานุช", "F")
+    assert split_name("น.ส.จารุวรรณ  อ่องยิ่ง") == ("น.ส.", "จารุวรรณ", "อ่องยิ่ง", "น.ส.จารุวรรณ อ่องยิ่ง", "F")
+    assert split_name("เด้กหญิงอรริชา  มานุช") == ("เด็กหญิง", "อรริชา", "มานุช", "เด็กหญิงอรริชา มานุช", "F")
     assert split_name("เด้กชายสมชาย  ใจดี")[4] == "M"
     assert normalize_date(244284.0) == "2025-10-27"
     assert normalize_date(244426.0) == "2026-03-18"

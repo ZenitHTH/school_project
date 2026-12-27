@@ -102,6 +102,7 @@ class LibrarianAdminAdapter(
         self.isbn_svc = IsbnLookupService(conn)
         self.settings_svc = settings_service or SettingsService()
         self._isbn_workers: List[Any] = []
+        self._isbn_req_seq: int = 0
 
     @staticmethod
     def _serialize_sync_result(res: Any) -> str:
@@ -320,6 +321,8 @@ class LibrarianAdminAdapter(
     def fetchIsbnMetadataAsync(self, isbn: str) -> None:
         """Fetch ISBN metadata without blocking the UI thread on remote HTTP providers."""
         self.isbnLookupStarted.emit()
+        self._isbn_req_seq += 1
+        req_id = self._isbn_req_seq
         from core.library.services.isbn_service import (
             fetch_remote_providers,
             is_arabic_isbn,
@@ -330,18 +333,23 @@ class LibrarianAdminAdapter(
         clean_raw = (isbn or "").strip()
         if clean_raw and not is_arabic_isbn(clean_raw):
             self.isbnLookupCompleted.emit(
-                json.dumps({"ok": False, "error": "ลืมเปลี่ยนภาษา", "data": None})
+                json.dumps({"ok": False, "error": "ลืมเปลี่ยนภาษา", "data": None, "isbn": clean_raw})
             )
             return
         norm = normalize_isbn(clean_raw)
         if not is_valid_isbn(norm):
             self.isbnLookupCompleted.emit(
-                json.dumps({"ok": False, "error": "cannot fetch data", "data": None})
+                json.dumps({"ok": False, "error": "cannot fetch data", "data": None, "isbn": norm})
             )
             return
         local_data = self.isbn_svc._lookup_local(norm)
         if local_data:
-            payload = json.dumps({"ok": True, "error": None, "data": _sanitize_for_qml(local_data)})
+            payload = json.dumps({
+                "ok": True,
+                "error": None,
+                "data": _sanitize_for_qml(local_data),
+                "isbn": norm,
+            })
             self.isbnLookupCompleted.emit(payload)
             return
         if not HAVE_QT:
@@ -377,9 +385,22 @@ class LibrarianAdminAdapter(
                     self.isbn_svc._save_metadata(remote)
                 except Exception as exc:
                     logger.warning("Failed to cache ISBN metadata for %s: %s", done_isbn, exc)
-                payload = json.dumps({"ok": True, "error": None, "data": _sanitize_for_qml(remote)})
+            if req_id != self._isbn_req_seq:
+                return
+            if remote:
+                payload = json.dumps({
+                    "ok": True,
+                    "error": None,
+                    "data": _sanitize_for_qml(remote),
+                    "isbn": done_isbn,
+                })
             else:
-                payload = json.dumps({"ok": False, "error": "cannot fetch data", "data": None})
+                payload = json.dumps({
+                    "ok": False,
+                    "error": "cannot fetch data",
+                    "data": None,
+                    "isbn": done_isbn,
+                })
             self.isbnLookupCompleted.emit(payload)
 
         worker.signals.done.connect(_on_done)

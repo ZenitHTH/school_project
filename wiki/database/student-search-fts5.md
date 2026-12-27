@@ -7,7 +7,7 @@ tests:
   - tests/test_search_algorithm.py
   - tests/test_trigram_migration.py
   - tests/test_repositories.py
-last_synced: b260b0c
+last_synced: 19061d9
 ---
 
 # Student Search Algorithm & FTS5 Trigram
@@ -52,8 +52,9 @@ Triggers `students_ai`, `students_ad`, and `students_au` keep `students_fts` syn
 |---|---|---|
 | Empty query | No text predicate; `ORDER BY s.student_id ASC` | Filters by `grade_level`, `room`, `status` if supplied |
 | All digits (`clean_query.isdigit()`) | `CAST(s.student_id AS TEXT) LIKE ? ESCAPE '\'` with `%<escaped>` | Student ID **suffix** matching; `national_id` strictly excluded |
-| Non-digit, `len < 3` | `s.full_name LIKE ? ESCAPE '\'` with `%<escaped>%` | Fallback because trigram requires >= 3 chars |
-| Non-digit, `len >= 3` | `INNER JOIN (SELECT rowid, rank FROM students_fts WHERE students_fts MATCH ?) fts ON fts.rowid = s.student_id` | Quoted phrase `f'"{clean_fts}"'`, `ORDER BY fts.rank ASC, s.student_id ASC` |
+| Non-digit, single token `len < 3` | `s.full_name LIKE ? ESCAPE '\'` with `%<escaped>%` | Fallback because trigram requires >= 3 chars |
+| Non-digit, single token `len >= 3` | `INNER JOIN (SELECT rowid, rank FROM students_fts WHERE students_fts MATCH ?) fts ON fts.rowid = s.student_id` | Quoted phrase `f'"{clean_fts}"'`, `ORDER BY fts.rank ASC, s.student_id ASC` |
+| Non-digit, multi-token (`" " in clean_query`) | Splits on whitespace into non-empty `tokens`: AND-joins escaped quoted FTS5 trigram phrases (`tok.replace('"', '""')`) for `len >= 3` tokens plus `s.full_name LIKE ? ESCAPE '\'` for `< 3`-char tokens (or AND-ed `LIKE` if all tokens `< 3` chars) | Matches legacy double-space `full_name` rows against single-space queries without rebuilding the DB |
 
 - When filtering by `grade_level` or `room`, joins the latest enrollment per student using `ROW_NUMBER() OVER (PARTITION BY student_id ORDER BY academic_year DESC, semester DESC, id DESC) = 1`; otherwise uses a correlated `LIMIT 1` subquery.
 - `count_students` uses `COUNT(DISTINCT s.student_id)` when enrollment filters are active, else `COUNT(*)`, driving UI `PaginationBar` pages (`limit=50`).

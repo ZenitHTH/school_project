@@ -129,26 +129,28 @@ def extract_retentions(ws, min_row: int, year: Optional[int], mode: str) -> Tupl
 
 
 def extract_all_aux_sheets(wb, nid_owners: Dict[str, int], warnings: List[str]) -> Dict[str, Any]:
-    sheets = set(wb.sheetnames)
+    sheet_map: Dict[str, str] = {}
+    for s in wb.sheetnames:
+        sheet_map.setdefault(s.strip(), s)
     out: Dict[str, List[Any]] = {k: [] for k in ("transfers_out", "transfers_in", "room_changes", "leave_of_absence", "retentions", "hints")}
     seen_out: Set[int] = set()
     for sheet, hdr in TRANSFER_OUT_SHEETS:
-        if sheet in sheets:
-            r, h = extract_transfers_out(wb[sheet], sheet, hdr, seen_out, nid_owners, warnings)
+        if sheet in sheet_map:
+            r, h = extract_transfers_out(wb[sheet_map[sheet]], sheet, hdr, seen_out, nid_owners, warnings)
             out["transfers_out"].extend(r); out["hints"].extend(h)
     for name, fn in [("ย้ายเข้า", extract_transfers_in), ("ย้ายห้อง", lambda ws: extract_room_changes(ws, warnings)), ("รายชื่อพักการเรียน", lambda ws: extract_leave(ws, nid_owners, warnings))]:
         key = {"ย้ายเข้า": "transfers_in", "ย้ายห้อง": "room_changes", "รายชื่อพักการเรียน": "leave_of_absence"}[name]
-        if name in sheets:
-            r, h = fn(wb[name]); out[key].extend(r); out["hints"].extend(h)
+        if name in sheet_map:
+            r, h = fn(wb[sheet_map[name]]); out[key].extend(r); out["hints"].extend(h)
     for name in wb.sheetnames:
-        m = _RETENTION_SHEET_RE.match(name)
+        m = _RETENTION_SHEET_RE.match(name.strip())
         if m:
             yy = int(m.group(1))
             yr = 2500 + yy - 543
             m_row, mode = (3, "68") if yy == 68 else (2, "69")
             r, h = extract_retentions(wb[name], m_row, yr, mode)
             out["retentions"].extend(r); out["hints"].extend(h)
-    if "นักเรียนม.3ชั้น" in sheets:
-        r, h = extract_retentions(wb["นักเรียนม.3ชั้น"], 2, None, "repeat")
+    if "นักเรียนม.3ชั้น" in sheet_map:
+        r, h = extract_retentions(wb[sheet_map["นักเรียนม.3ชั้น"]], 2, None, "repeat")
         out["retentions"].extend(r); out["hints"].extend(h)
     return out

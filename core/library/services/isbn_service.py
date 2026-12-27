@@ -61,9 +61,17 @@ class IsbnLookupService:
 
     def _query_cache(self, isbn: str) -> Optional[Dict[str, str]]:
         cur = self.conn.cursor()
-        cur.execute("SELECT title, author, publisher FROM isbn_cache WHERE isbn = ?", (isbn,))
+        cur.execute("SELECT title, author, publisher, published_year FROM isbn_cache WHERE isbn = ?", (isbn,))
         row = cur.fetchone()
-        return {"isbn": isbn, "title": row[0] or "", "author": row[1] or "", "publisher": row[2] or ""} if row else None
+        if not row:
+            return None
+        return {
+            "isbn": isbn,
+            "title": row[0] or "",
+            "author": row[1] or "",
+            "publisher": row[2] or "",
+            "published_year": row[3] or "",
+        }
 
     def _query_books_table(self, isbn: str) -> Optional[Dict[str, str]]:
         cur = self.conn.cursor()

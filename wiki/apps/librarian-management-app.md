@@ -17,7 +17,7 @@ tests:
   - tests/test_security_adapters.py
   - tests/test_app_logging_wiring.py
   - tests/test_qml_loads.py
-last_synced: d995b7f
+last_synced: 19061d9
 ---
 
 # Librarian Management App Architecture (`apps/librarian_management_app/`)
@@ -90,7 +90,7 @@ apps/librarian_management_app/
 
 ### 3.3 Book Registration, Live Preview & Inventory (`BookRegistrationView.qml` + `BookInventoryRightPane.qml`, Stack 6)
 - Renamed from `BarcodeGeneratorView.qml` in Wave 5 (all internal `objectName`s preserved):
-  - **Left card**: Register new book or add copies to existing book (`previewBarcodes`, `checkBookByIsbn`, async `fetchIsbnMetadataAsync` with `isbnBusyIndicator`, `addBook`, `addCopies`). Clears form and returns focus to ISBN field after save for continuous barcode-gun scanning.
+  - **Left card**: Register new book or add copies to existing book (`previewBarcodes`, `checkBookByIsbn`, async `fetchIsbnMetadataAsync` with `isbnBusyIndicator` and `_isbn_req_seq` / `isbn` stale-response guards, autofill-only clearing on ISBN change, title-mismatch guard before `saveExistingBookCopies`, `addBook`, `addCopies`). Clears form and returns focus to ISBN field after save for continuous barcode-gun scanning. (`addBookDialog.onAboutToShow` in `BookActionDialogs.qml` resets fields after lookup `✗` errors while using `_preserveOnReopen` on save-failure retries.)
   - **Right pane (`BookInventoryRightPane.qml`)**: Live incoming book & barcode sequence preview (`incomingBookPreviewCard`), searchable stock inventory grid (`inventoryBooksList` with inline add/edit/delete triggers), compact category CRUD strip (`addCategory` + `CategoryActionDialogs`), and `btnGoToPrintPage` jump to Stack 7.
 
 ### 3.4 Printable Barcode PDF Studio (`BarcodePrintStudioView.qml`, Stack 7)
