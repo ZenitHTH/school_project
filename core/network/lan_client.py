@@ -97,12 +97,16 @@ class BoothLanClient:
 
     def is_database_empty(self) -> bool:
         res = self.health()
-        return bool(res.get("empty", False)) if res.get("ok") else False
+        return bool(res.get("empty", False)) if res.get("ok") else True
 
     def _get_list(self, path: str) -> List[Dict[str, Any]]:
         res = self._request("GET", path)
-        data = res.get("data") if res.get("ok") else None
-        return data if isinstance(data, list) else []
+        if not res.get("ok"):
+            raise RuntimeError(str(res.get("error") or f"LAN request failed: {path}"))
+        data = res.get("data")
+        if not isinstance(data, list):
+            raise RuntimeError(f"Unexpected list response format for {path}")
+        return data
 
     def search_students(self, query: str) -> List[Dict[str, Any]]:
         return self._get_list(f"/api/students?q={quote(query, safe='')}")

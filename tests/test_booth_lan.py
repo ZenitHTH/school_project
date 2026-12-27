@@ -218,7 +218,6 @@ def test_lan_client_handles_offline_server_gracefully():
         client.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: BoothLanClient.is_database_empty() returns False when server is unreachable")
 def test_lan_client_offline_is_database_empty_not_false():
     from core.network.lan_client import BoothLanClient
     import socket
@@ -234,7 +233,6 @@ def test_lan_client_offline_is_database_empty_not_false():
         client.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: BoothLanServer._list_payload masks service failures as HTTP 200 ok=True data=[]")
 def test_lan_server_list_endpoint_surfaces_service_error(monkeypatch):
     from core.library.services.catalog_service import CatalogService
     from core.network.lan_server import BoothLanServer
@@ -308,7 +306,6 @@ def test_udp_discovery_finds_responder_authenticated():
         responder.stop()
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: LanDiscoveryResponder serves unsigned static payload to bare magic even when token is configured")
 def test_udp_discovery_rejects_unsigned_bare_request_when_token_set():
     import socket
     from core.network.lan_discovery import DISCOVERY_MAGIC, LanDiscoveryResponder
@@ -482,7 +479,6 @@ def test_lan_search_books_invalid_query_params_safe():
         conn.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: BoothLanClient._get_list swallows offline/auth errors and returns empty []")
 def test_lan_catalog_offline_surfaces_error():
     import socket
     from core.network.lan_client import BoothLanClient
@@ -497,3 +493,13 @@ def test_lan_catalog_offline_surfaces_error():
             client.list_categories()
     finally:
         client.close()
+
+
+def test_booth_config_rejects_bool_port_and_whitespace_token(tmp_path):
+    cfg_path = str(tmp_path / "booth_config.json")
+    save_booth_config(cfg_path, {"host": " 10.0.0.1 ", "port": True, "token": "   "})
+    assert load_booth_config(cfg_path) == {
+        "host": "10.0.0.1",
+        "port": DEFAULT_LAN_PORT,
+        "token": DEFAULT_BOOTH_TOKEN,
+    }

@@ -10,6 +10,15 @@ last_synced: b260b0c
 Recent architectural updates, refactorings, and knowledge ingestions are tracked here.
 Older entries (2026-10-01 through 2026-12-03, commit `b260b0c`) are preserved verbatim in [[wiki/logs/archive-2026|2026 Archive]].
 
+## [2026-12-27] fix | Wave 3 LAN Error Surfacing & HMAC Discovery (`611 passed, 4 xfailed`)
+- **Closed 4/4 Wave 3 strict `xfail`s** in `core/network/` and `tests/test_booth_lan.py` (24/28 total closed; `DEFAULT_BOOTH_TOKEN == "123456"` preserved for private Class C LAN):
+  - `core/network/config_io.py` *(new)*: shared `parse_valid_port` (1..65535, rejects `bool`), `clean_token`, `load_json_config`, and `save_json_config` (`0o600` on POSIX), reused by `booth_config.py` and `lan_server_config.py`.
+  - `core/network/lan_server.py`: `_list_payload` returns `{"ok": False, "data": [], "error": ...}` on service failure; `_send_list` responds HTTP `500`; `_return_by_barcode` delegates to `LoanService(self.conn).return_by_barcode`.
+  - `core/network/lan_client.py`: `is_database_empty()` returns fail-safe `True` when `health()` is not `ok`; `_get_list()` raises `RuntimeError` on non-`ok` / non-list responses.
+  - `core/network/lan_discovery.py`: ignores unsigned bare `DISCOVERY_MAGIC` when `self.token` is set (requires nonce + HMAC-SHA256 reply).
+  - `tests/test_booth_lan.py`: removed 4 strict `xfail` decorators; added `test_booth_config_rejects_bool_port_and_whitespace_token`.
+- **Verification**: Full suite **`.venv/bin/pytest tests/ -q --tb=short -rx`** → **`611 passed, 4 xfailed in 63.59s`**. Remaining 4 `xfail`s: Wave 4 QML (3), Deferred `book_transfer_service.replace` (1).
+
 ## [2026-12-26] fix | Wave 2b Student / Sync / Importers (`606 passed, 8 xfailed`)
 - **Closed 6/6 Wave 2b strict `xfail`s** across `core/student/services/` and `core/importers/` (20/28 total closed):
   - `enrollment_service.py`: `promote_students` uses `elif curr_grade == "ม.6":` (rejects unexpected grades before mutation), catches `sqlite3.IntegrityError`, records activity via `record_activity()` inside the transaction.

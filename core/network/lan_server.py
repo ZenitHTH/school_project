@@ -49,7 +49,8 @@ def _res_payload(res: Any) -> Dict[str, Any]:
 def _list_payload(res: Any) -> Dict[str, Any]:
     if not res.ok:
         logger.warning("LAN list query failed: %s", res.error)
-    return {"ok": True, "data": _sanitize_for_qml(res.data) if res.ok else []}
+        return {"ok": False, "data": [], "error": res.error or "Query failed"}
+    return {"ok": True, "data": _sanitize_for_qml(res.data)}
 
 
 class _LanHTTPServer(ThreadingHTTPServer):
@@ -102,17 +103,20 @@ class _LanRequestHandler(BaseHTTPRequestHandler):
             return None, "Malformed JSON payload", 400
         return (data, None, 200) if isinstance(data, dict) else (None, "JSON body must be an object", 400)
 
+    def _send_list(self, payload: Dict[str, Any]) -> None:
+        self._send_json(200 if payload.get("ok", True) else 500, payload)
+
     def _handle_get(self) -> None:
         parsed, ctx = urlsplit(self.path), self.server.ctx  # type: ignore[attr-defined]
         qs = parse_qs(parsed.query)
         if parsed.path == "/api/health":
             self._send_json(200, ctx.handle_health())
         elif parsed.path == "/api/students":
-            self._send_json(200, ctx.handle_students(qs.get("q", [""])[0]))
+            self._send_list(ctx.handle_students(qs.get("q", [""])[0]))
         elif parsed.path == "/api/categories":
-            self._send_json(200, ctx.handle_categories())
+            self._send_list(ctx.handle_categories())
         elif parsed.path == "/api/books":
-            self._send_json(200, ctx.handle_books(
+            self._send_list(ctx.handle_books(
                 qs.get("q", [""])[0],
                 _parse_optional_int(qs.get("category_id", [""])[0]),
                 _parse_clamped_int(qs.get("limit", [""])[0], 50, 1, 200),
@@ -262,13 +266,4 @@ class BoothLanServer:
 
     def _return_by_barcode(self, barcode: str) -> Dict[str, Any]:
         with self.db_lock:
-            copy_res = CatalogService(self.conn).get_copy_by_barcode(barcode)
-            if not copy_res.ok or not copy_res.data:
-                return {"ok": False, "data": {}, "error": copy_res.error or "ไม่พบบาร์โค้ดหนังสือนี้ในระบบ"}
-            row = self.conn.cursor().execute(
-                "SELECT loan_id FROM loans WHERE copy_id = ? AND status IN ('active', 'overdue')",
-                (copy_res.data["copy_id"],),
-            ).fetchone()
-            if not row:
-                return {"ok": False, "data": {}, "error": "ไม่พบรายการยืมที่ค้างอยู่สำหรับบาร์โค้ดนี้"}
-            return _res_payload(LoanService(self.conn).return_book(row[0], actor="Booth:Return"))
+            return _res_payload(LoanService(self.conn).return_by_barcode(barcode, actor="Booth:Return"))

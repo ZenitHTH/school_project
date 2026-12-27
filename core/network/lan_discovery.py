@@ -118,7 +118,8 @@ class LanDiscoveryResponder:
             msg = data.strip()
             reply: Optional[bytes] = None
             if msg == DISCOVERY_MAGIC:
-                reply = static_payload
+                if not self.token:
+                    reply = static_payload
             elif msg.startswith(DISCOVERY_MAGIC + b" "):
                 nonce = msg[len(DISCOVERY_MAGIC) + 1:].decode("ascii", errors="ignore").strip()
                 if 1 <= len(nonce) <= 64 and nonce.isalnum():
