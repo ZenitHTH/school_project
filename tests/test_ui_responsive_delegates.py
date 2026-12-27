@@ -80,7 +80,7 @@ def test_student_search_and_sidebar_responsive(qapp, tmp_path):
         conn.close()
 
 
-def test_librarian_loans_fines_and_category_views(qapp, tmp_path):
+def test_librarian_loans_and_category_views(qapp, tmp_path):
     engine, conn, win = _launch_librarian_app(tmp_path)
     try:
         _pump_events(qapp)

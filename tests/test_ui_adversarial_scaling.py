@@ -371,7 +371,7 @@ def test_audit_log_view_extreme_strings_and_scaling(qapp, tmp_path):
         _pump_events(qapp)
 
         long_action = "นำเข้าข้อมูลและปรับปรุงสถานะนักเรียนจำนวนมากเป็นกรณีพิเศษ" * 2
-        long_detail = "รายละเอียดการปรับปรุงข้อมูลประวัติการยืม-คืนและแก้ไขยอดค่าปรับค้างชำระของนักเรียนกลุ่มเป้าหมาย" * 4
+        long_detail = "รายละเอียดการปรับปรุงข้อมูลประวัติการยืม-คืนและแก้ไขสถานะหนังสือของนักเรียนกลุ่มเป้าหมาย" * 4
 
         from datetime import datetime, timezone
         now_str = datetime.now(timezone.utc).isoformat()
