@@ -1,7 +1,6 @@
 import sqlite3
 import pytest
 from core.library.services.catalog_service import CatalogService
-from core.library.services.fine_service import FineService
 from core.library.services.loan_service import LoanService
 from core.library.services.reservation_service import ReservationService
 from core.student.services.enrollment_service import EnrollmentService
@@ -203,10 +202,10 @@ def test_catalog_service_operations(conn):
 
 
 # ---------------------------------------------------------------------------
-# LoanService, ReservationService, and FineService Tests
+# LoanService and ReservationService Tests
 # ---------------------------------------------------------------------------
 
-def test_reservation_and_fine_services(conn):
+def test_reservation_and_loan_services(conn):
     cat_svc = CatalogService(conn)
     r_book = cat_svc.add_book(title="คู่มือคณิตศาสตร์", barcodes=["MATH01"])
     book_id = r_book.data["book_id"]
@@ -260,43 +259,6 @@ def test_reservation_and_fine_services(conn):
     c_hist = loan_svc.get_copy_history(r_loan.data["copy_id"])
     assert c_hist.ok
     assert len(c_hist.data) >= 1
-
-    # Fine service: assess overdue and payment
-    fine_svc = FineService(conn)
-    r_fine = fine_svc.assess_overdue(loan_id, days_overdue=3)
-    assert r_fine.ok
-    fine_id = r_fine.data["fine_id"]
-    assert fine_svc.get_unpaid_total(1001) > 0
-
-    # List fines
-    f_list = fine_svc.list_fines(paid=False)
-    assert f_list.ok
-    assert len(f_list.data) >= 1
-
-    # Pay fine
-    r_pay = fine_svc.record_payment(fine_id)
-    assert r_pay.ok
-    assert fine_svc.get_unpaid_total(1001) == 0
-
-    # Assess lost book fee on a separate active unreturned loan
-    r_book2 = cat_svc.add_book(title="หนังสือสูญหาย", barcodes=["LOST01"])
-    r_loan2 = loan_svc.checkout(student_id=1001, barcode="LOST01")
-    assert r_loan2.ok
-    r_lost = fine_svc.assess_lost_book(r_loan2.data["loan_id"])
-    assert r_lost.ok
-    assert fine_svc.get_unpaid_total(1001) > 0
-
-
-def test_fine_service_rejects_lost_book_on_returned_loan(conn):
-    cat_svc = CatalogService(conn)
-    loan_svc = LoanService(conn)
-    fine_svc = FineService(conn)
-    cat_svc.add_book(title="คืนแล้ว", barcodes=["RET01"])
-    r_loan = loan_svc.checkout(student_id=1001, barcode="RET01")
-    assert r_loan.ok
-    assert loan_svc.return_book(r_loan.data["loan_id"]).ok
-    res = fine_svc.assess_lost_book(r_loan.data["loan_id"])
-    assert not res.ok
 
 
 def test_catalog_service_adjust_total_copies(conn):

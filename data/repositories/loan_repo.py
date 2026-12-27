@@ -156,11 +156,10 @@ def get_overdue_loans(conn: sqlite3.Connection, current_iso_date: str) -> List[s
 def get_student_loan_history(conn: sqlite3.Connection, student_id: int) -> List[sqlite3.Row]:
     """Complete loan history for a specific student."""
     sql = """
-        SELECT l.*, bc.barcode, b.title, f.amount as fine_amount, f.paid as fine_paid
+        SELECT l.*, bc.barcode, b.title
         FROM loans l
         JOIN book_copies bc ON bc.copy_id = l.copy_id
         JOIN books b ON b.book_id = bc.book_id
-        LEFT JOIN fines f ON f.loan_id = l.loan_id
         WHERE l.student_id = ?
         ORDER BY l.loan_id DESC
     """

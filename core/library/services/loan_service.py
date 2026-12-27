@@ -1,16 +1,12 @@
 import datetime
-import logging
 import sqlite3
-from typing import Any, Dict, Optional
+from typing import Optional
 from core.shared.result import Result
 from core.shared.result_guards import catch_result
 from core.library.policy import DEFAULT_POLICY, LibraryPolicy
-from core.library.services.fine_service import FineService
 from core.library.services.reservation_service import ReservationService
 from core.student.services.student_service import StudentService
 from data.repositories import book_repo, loan_repo
-
-logger = logging.getLogger("smte.library.loan")
 
 
 class LoanService:
@@ -18,21 +14,19 @@ class LoanService:
         self,
         conn: sqlite3.Connection,
         policy: LibraryPolicy = DEFAULT_POLICY,
-        fine_service: Optional[FineService] = None,
         reservation_service: Optional[ReservationService] = None,
         student_service: Optional[StudentService] = None,
     ):
         self.conn = conn
         self.policy = policy
-        self.fine_service = fine_service or FineService(conn, policy)
         self.reservation_service = reservation_service or ReservationService(conn)
         self.student_service = student_service or StudentService(conn)
 
     def _check_student_eligibility(self, student_id: int) -> Optional[Result]:
         """Return a failure Result when the student may not borrow, else None.
 
-        Checks in order: student exists, status is active, unpaid fines within
-        the policy threshold, active loan count below the policy limit.
+        Checks in order: student exists, status is active, active loan count
+        below the policy limit.
         """
         student_status = self.student_service.get_status(student_id)
         if not student_status:
@@ -40,12 +34,6 @@ class LoanService:
         if student_status != "active":
             return Result.fail(
                 f"Borrowing refused: student status is '{student_status}' (must be 'active')"
-            )
-
-        unpaid = self.fine_service.get_unpaid_total(student_id)
-        if unpaid > self.policy.unpaid_fines_threshold:
-            return Result.fail(
-                f"Borrowing blocked: student has {unpaid:.2f} THB unpaid fines (threshold: {self.policy.unpaid_fines_threshold:.2f} THB)"
             )
 
         active_loans = loan_repo.get_active_loans_count(self.conn, student_id)
@@ -74,28 +62,6 @@ class LoanService:
                 return Result.fail(f"No available copies for book ID {book_id}")
             return Result.success(copy)
         return Result.fail("Either barcode or book_id must be provided for checkout")
-
-    def _assess_overdue_fine(
-        self, loan: sqlite3.Row, loan_id: int, return_time: str, actor: Optional[str]
-    ) -> Optional[Dict[str, Any]]:
-        """Assess an overdue fine for a returned loan; None when not late or assessment fails."""
-        fine_info: Optional[Dict[str, Any]] = None
-        try:
-            due_dt = datetime.datetime.fromisoformat(loan["due_at"])
-            ret_dt = datetime.datetime.fromisoformat(return_time)
-            if due_dt.tzinfo is not None and ret_dt.tzinfo is None:
-                ret_dt = ret_dt.replace(tzinfo=datetime.timezone.utc)
-            elif due_dt.tzinfo is None and ret_dt.tzinfo is not None:
-                due_dt = due_dt.replace(tzinfo=datetime.timezone.utc)
-            if ret_dt > due_dt:
-                days_late = (ret_dt.date() - due_dt.date()).days
-                if days_late > 0:
-                    res_fine = self.fine_service.assess_overdue(loan_id, days_late, actor=actor)
-                    if res_fine.ok:
-                        fine_info = res_fine.data
-        except Exception as fine_exc:
-            logger.warning("Fine calculation failed for loan %s: %s", loan_id, fine_exc)
-        return fine_info
 
     def _issue_loan(
         self, student_id: int, copy: sqlite3.Row, actor: Optional[str]
@@ -140,7 +106,7 @@ class LoanService:
         actor: Optional[str] = None,
     ) -> Result:
         """
-        Process book return, calculate overdue fines, and promote waiting reservations.
+        Process book return and promote waiting reservations.
         """
         loan = loan_repo.get_loan(self.conn, loan_id)
         if not loan:
@@ -152,13 +118,11 @@ class LoanService:
         return_time = returned_at or now.isoformat()
 
         loan_repo.return_loan(self.conn, loan_id=loan_id, returned_at=return_time, actor=actor)
-        fine_info = self._assess_overdue_fine(loan, loan_id, return_time, actor)
         promoted_res = self.reservation_service.promote_next(loan["book_id"], actor=actor)
 
         return Result.success({
             "loan_id": loan_id,
             "returned_at": return_time,
-            "fine": fine_info,
             "reservation_promoted": promoted_res is not None,
         })
 

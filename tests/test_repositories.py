@@ -9,7 +9,6 @@ from data.repositories import (
     book_repo,
     loan_repo,
     reservation_repo,
-    fine_repo,
     log_repo,
 )
 from core.importers.xlsx_validator import validate_sqlite_file, check_live_data_exists
@@ -151,13 +150,6 @@ def test_library_domain_repositories(repo_db):
     loan_repo.return_loan(repo_db, loan_id=loan_id, returned_at="2026-09-16T10:00:00+00:00")
     assert loan_repo.get_active_loans_count(repo_db, 5001) == 0
 
-    # Assess fine for 1 day overdue
-    fine_id = fine_repo.create_fine(repo_db, loan_id=loan_id, amount=10.0, reason="overdue")
-    assert fine_repo.get_unpaid_fines_total(repo_db, 5001) == 10.0
-
-    fine_repo.record_payment(repo_db, fine_id=fine_id, paid_at="2026-09-16T12:00:00+00:00")
-    assert fine_repo.get_unpaid_fines_total(repo_db, 5001) == 0.0
-
     # Promote reservation
     promoted = reservation_repo.promote_next_reservation(repo_db, book_id=book_id)
     assert promoted == res_id
@@ -172,8 +164,6 @@ def test_library_domain_repositories(repo_db):
         "catalog.mark_copy",
         "reservation.create",
         "loan.return",
-        "fine.create",
-        "fine.pay",
         "reservation.ready",
     }.issubset(actions)
 

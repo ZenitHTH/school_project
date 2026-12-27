@@ -69,9 +69,6 @@ ApplicationWindow {
     property alias diffDetailsList: syncView.diffDetailsList
     property alias diffModel: syncView.diffModel
 
-    property alias fineList: circulationView.fineList
-    property alias fineModel: circulationView.fineModel
-
     property alias logList: auditLogView.logList
     property alias logModel: auditLogView.logModel
 
@@ -208,7 +205,7 @@ ApplicationWindow {
                 }
             }
 
-            // 1. Circulation & Book Status View (Checkout/Return + Active Loans + Fines wrapped in one page)
+            // 1. Circulation & Book Status View (Checkout/Return + Active Loans wrapped in one page)
             CirculationAndStatusView {
                 id: circulationView
                 currentCheckoutStudent: window.currentCheckoutStudent
@@ -216,7 +213,6 @@ ApplicationWindow {
                 onCheckoutRequested: window.doCheckout()
                 onReturnRequested: window.doReturn()
                 onLoadActiveLoansRequested: window.loadActiveLoans()
-                onLoadFinesRequested: window.loadFines()
             }
 
             // 2. LAN Server Settings View
@@ -380,7 +376,6 @@ ApplicationWindow {
     function navigateTo(targetIndex) {
         if (targetIndex === 1) {
             loadActiveLoans()
-            loadFines()
         } else if (targetIndex === 2) {
             lanServerSettingsView.refreshLanServerInfo()
         } else if (targetIndex === 5) {
@@ -459,12 +454,6 @@ ApplicationWindow {
         activeLoanModel.clear()
         var loans = JSON.parse(librarianAdmin.getActiveLoans())
         for (var i = 0; i < loans.length; i++) activeLoanModel.append(loans[i])
-    }
-
-    function loadFines() {
-        fineModel.clear()
-        var fines = JSON.parse(librarianAdmin.listFines())
-        for (var i = 0; i < fines.length; i++) fineModel.append(fines[i])
     }
 
     function loadLogs() {

@@ -9,7 +9,6 @@ owners:
   - data/repositories/_book_copies.py
   - data/repositories/_book_queries.py
   - data/repositories/enrollment_repo.py
-  - data/repositories/fine_repo.py
   - data/repositories/loan_repo.py
   - data/repositories/log_repo.py
   - data/repositories/reservation_repo.py
@@ -26,7 +25,7 @@ tests:
   - tests/test_file_locations.py
   - tests/test_search_algorithm.py
   - tests/test_barcode_and_disposed.py
-last_synced: 19061d9
+last_synced: bff5f4a
 ---
 
 # Repositories & Data Layer
@@ -65,8 +64,9 @@ All repository modules except `log_repo.py` import `record_activity` from `core/
 | `book_repo.py` *(facade, 251L)* + `_book_categories.py` (54L), `_book_copies.py` (289L), `_book_queries.py` (105L) | Categories (`_book_categories`): `list_categories`, `add_category`, `rename_category`, `get_books_by_category`, `delete_category`. Books (`book_repo`): `get_active_book_by_isbn`, `add_book`, `update_book`, `retire_book`. Queries (`_book_queries`): `get_book`, `search_books`, `list_books_with_barcodes`. Copies (`_book_copies`): `add_copies`, `get_book_copy_breakdown`, `remove_excess_copies`, `mark_copy`, `get_available_copy`, `get_copy_by_barcode`, `get_copies_for_book`, `count_copies_ever`, `insert_copy` *(unused in prod)*. | Re-exports 100% of public symbols + `_rewind_sequence`/`_rewind_catalog_sequences` via `__all__` in `book_repo.py`. `get_active_book_by_isbn` orders `ORDER BY book_id DESC LIMIT 1` (matching `IsbnLookupService._query_books_table`). `add_book` and `update_book` validate normalized ISBN uniqueness against active books (`update_book` excludes self `book_id` and syncs legacy `books.category`). `retire_book` hard-deletes zero-history entries (rewinding `sqlite_sequence` via allowlist) or soft-deletes (`active=0`, marks copies `retired`). `search_books` uses `books_fts` trigram `UNION` normalized ISBN/barcode expressions (`0010`). `get_copy_by_barcode` tries exact → case/dash-insensitive → ISBN fallback (`AND b.active = 1`). `list_books_with_barcodes` excludes `retired` and `disposed` copies (limit 500 books). Shared `escape_like()` lives in `_sql_utils.py`. |
 | `loan_repo.py` | `create_loan`, `return_loan`, `renew_loan`, `get_renewal_count`, `get_loan`, `get_active_loans_count`, `get_active_loans`, `get_overdue_loans`, `get_student_loan_history`, `get_book_copy_loan_history` | `create_loan` sets copy status to `on_loan`; `return_loan` sets loan `returned` + `returned_at` and copy `available`. `get_renewal_count` counts `activity_log` rows where `action='loan.renew'`. `get_active_loans` / `get_active_loans_count` include `('active', 'overdue')`; `get_overdue_loans` filters `status='active' AND due_at < ?`. |
 | `reservation_repo.py` | `create_reservation`, `cancel_reservation`, `promote_next_reservation`, `fulfill_reservation`, `has_waiting_reservation`, `get_ready_reservation_id`, `list_reservations` | `promote_next_reservation` promotes oldest `waiting` reservation by `(reserved_at ASC, reservation_id ASC)` to `ready`. `has_waiting_reservation` checks `status IN ('waiting', 'ready')`. |
-| `fine_repo.py` | `create_fine`, `record_payment`, `get_unpaid_fines_total`, `list_fines` | `create_fine` initializes `paid=0`; `record_payment` sets `paid=1, paid_at=?`. `get_unpaid_fines_total` joins `fines` → `loans` where `paid=0`. |
 | `log_repo.py` | `get_activity_logs` | Paginated query on `activity_log` ordered by `id DESC` with optional `entity_type`, `entity_id` (cast to `str`), `action`, and LIKE-escaped `detail` filter. |
+
+*(Legacy `fine_repo.py` was removed when the unused fine/billing/payment system was retired; SQLite migrations `0001..0012` keep the `fines` table schema untouched for backward compatibility.)*
 
 ---
 

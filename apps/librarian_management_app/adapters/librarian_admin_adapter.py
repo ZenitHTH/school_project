@@ -23,7 +23,6 @@ from core.library.services.book_transfer_service import (
 )
 from core.library.services.catalog_service import CatalogService
 from core.library.services.chulabook_service import detect_chulabook_books
-from core.library.services.fine_service import FineService
 from core.library.services.isbn_service import IsbnLookupService
 from core.library.services.loan_service import LoanService
 from core.library.services.reservation_service import ReservationService
@@ -90,12 +89,10 @@ class LibrarianAdminAdapter(
             lan_server if lan_server is not None else getattr(lan_manager, "lan_server", None)
         )
         self.catalog_svc = CatalogService(conn)
-        self.fine_svc = FineService(conn)
         self.res_svc = ReservationService(conn)
         self.student_svc = StudentService(conn)
         self.loan_svc = LoanService(
             conn,
-            fine_service=self.fine_svc,
             reservation_service=self.res_svc,
             student_service=self.student_svc,
         )

@@ -18,7 +18,7 @@ tests:
   - tests/test_trigram_migration.py
   - tests/test_repositories.py
   - tests/test_barcode_and_disposed.py
-last_synced: d995b7f
+last_synced: bff5f4a
 ---
 
 # SQLite Database Schema & Migrations
@@ -62,8 +62,8 @@ All SQLite connections open via `get_connection(...)` in `data/db.py` (see [[wik
 - **`reservations`** (migrations `0002`, `0003`):
   - `reservation_id` (`INTEGER PRIMARY KEY AUTOINCREMENT`), `book_id` (`REFERENCES books(book_id)`), `student_id` (`REFERENCES students(student_id) ON UPDATE CASCADE`), `reserved_at` (`TEXT NOT NULL`).
   - `status` (`TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting','ready','fulfilled','cancelled','expired'))`).
-- **`fines`** (migration `0002`):
-  - `fine_id` (`INTEGER PRIMARY KEY AUTOINCREMENT`), `loan_id` (`REFERENCES loans(loan_id)`), `amount` (`REAL NOT NULL`), `reason` (`TEXT NOT NULL`), `paid` (`INTEGER NOT NULL DEFAULT 0`), `paid_at` (`TEXT`).
+- **`fines`** *(legacy schema retained for backward compatibility; fine/billing/payment feature removed)* (migration `0002`):
+  - `fine_id` (`INTEGER PRIMARY KEY AUTOINCREMENT`), `loan_id` (`REFERENCES loans(loan_id)`), `amount` (`REAL NOT NULL`), `reason` (`TEXT NOT NULL`), `paid` (`INTEGER NOT NULL DEFAULT 0`), `paid_at` (`TEXT`). Migrations `0001..0012` keep the table untouched so existing DBs remain compatible.
 
 ### Logging & Sync Metadata (Migration `0006`)
 - **`book_copy_status_log`**: `id`, `copy_id` (`REFERENCES book_copies(copy_id)`), `old_status`, `new_status`, `reason`, `changed_at`.

@@ -80,7 +80,7 @@ def test_books_sqlite_and_xlsx_export_preview_merge(tmp_path):
         dst.close()
 
 
-def test_books_replace_blocked_with_active_loans_and_unpaid_fines(tmp_path):
+def test_books_replace_blocked_with_active_loans(tmp_path):
     db_file = tmp_path / "lib.sqlite"
     conn = get_connection(str(db_file), pin="123456")
     apply_migrations(conn)
@@ -101,17 +101,8 @@ def test_books_replace_blocked_with_active_loans_and_unpaid_fines(tmp_path):
     assert res.is_err()
     assert "loan" in (res.error or "").lower()
 
-    # Returned loan with unpaid fine still blocks replace
+    # Once loan is returned, replace succeeds with backup
     conn.execute("UPDATE loans SET status = 'returned', returned_at = '2026-11-16T00:00:00Z' WHERE loan_id = 1")
-    conn.execute("INSERT INTO fines (loan_id, amount, reason, paid) VALUES (1, 20.0, 'Overdue', 0)")
-    conn.commit()
-
-    res_fine = apply_books_import(conn, str(empty_bundle), mode="replace", db_path=str(db_file), actor="TEST")
-    assert res_fine.is_err()
-    assert "fine" in (res_fine.error or "").lower()
-
-    # Once fine is paid, replace succeeds with backup
-    conn.execute("UPDATE fines SET paid = 1, paid_at = '2026-11-17T00:00:00Z' WHERE fine_id = 1")
     conn.commit()
     res_ok = apply_books_import(conn, str(empty_bundle), mode="replace", db_path=str(db_file), actor="TEST")
     assert res_ok.is_ok(), res_ok.error
@@ -122,8 +113,8 @@ def test_books_replace_blocked_with_active_loans_and_unpaid_fines(tmp_path):
     conn.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Pending decision/fix: replace wipes returned loans & paid fines")
-def test_books_replace_preserves_returned_loans_and_paid_fines(tmp_path):
+@pytest.mark.xfail(strict=True, reason="Pending decision/fix: replace wipes returned loans")
+def test_books_replace_preserves_returned_loans(tmp_path):
     db_file = tmp_path / "hist.sqlite"
     conn = get_connection(str(db_file), pin="123456")
     empty_conn = get_connection(str(tmp_path / "empty_hist.sqlite"), pin="123456")
@@ -136,7 +127,6 @@ def test_books_replace_preserves_returned_loans_and_paid_fines(tmp_path):
             "INSERT INTO loans (copy_id, student_id, borrowed_at, due_at, returned_at, status) "
             "VALUES (1, 1001, '2026-11-01T00:00:00Z', '2026-11-15T00:00:00Z', '2026-11-16T00:00:00Z', 'returned')"
         )
-        conn.execute("INSERT INTO fines (loan_id, amount, reason, paid, paid_at) VALUES (1, 20.0, 'Overdue', 1, '2026-11-17T00:00:00Z')")
         conn.commit()
 
         empty_bundle = tmp_path / "empty_hist_bundle.sqlite"
@@ -145,7 +135,6 @@ def test_books_replace_preserves_returned_loans_and_paid_fines(tmp_path):
         res_ok = apply_books_import(conn, str(empty_bundle), mode="replace", db_path=str(db_file), actor="TEST")
         assert res_ok.is_ok(), res_ok.error
         assert conn.execute("SELECT COUNT(*) FROM loans WHERE status = 'returned'").fetchone()[0] == 1
-        assert conn.execute("SELECT COUNT(*) FROM fines WHERE paid = 1").fetchone()[0] == 1
     finally:
         empty_conn.close()
         conn.close()

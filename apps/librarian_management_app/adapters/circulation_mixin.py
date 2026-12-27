@@ -1,4 +1,4 @@
-"""Circulation (loans, renewals, history, fines) @Slot mixin for LibrarianAdminAdapter."""
+"""Circulation (loans, renewals, history) @Slot mixin for LibrarianAdminAdapter."""
 
 import json
 
@@ -8,7 +8,7 @@ from core.shared.result_guards import safe_slot_list, safe_slot_result
 
 
 class CirculationAdapterMixin:
-    """Checkout, return, renew, loan history, and fine management slots."""
+    """Checkout, return, renew, and loan history slots."""
 
     @Slot(int, str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
@@ -58,17 +58,3 @@ class CirculationAdapterMixin:
         """Fetch lending trail for copy."""
         res = self.loan_svc.get_copy_history(copy_id)
         return json.dumps(_sanitize_for_qml(res.data) if res.ok else [])
-
-    @Slot(result=str)
-    @safe_slot_list(logger_name="smte.librarian")
-    def listFines(self) -> str:
-        """Fetch all fines."""
-        res = self.fine_svc.list_fines()
-        return json.dumps(_sanitize_for_qml(res.data) if res.ok else [])
-
-    @Slot(int, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def payFine(self, fine_id: int) -> str:
-        """Pay fine."""
-        res = self.fine_svc.record_payment(fine_id)
-        return json.dumps({"ok": res.ok, "error": res.error})

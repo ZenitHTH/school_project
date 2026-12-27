@@ -8,7 +8,7 @@ owners:
   - data/migrations/0008_disposed_status_and_books_trigram.sql
   - core/shared/result.py
   - core/shared/result_guards.py
-last_synced: b260b0c
+last_synced: bff5f4a
 ---
 
 # Domain Glossary & Shared Conventions
@@ -25,7 +25,7 @@ Quick reference for enums, formats, Thai UI/error literals, and cross-cutting na
 | **`book_copies.status`** | `available`, `on_loan`, `lost`, `damaged`, `retired`, `disposed` | `CHECK` constraint in migration `0008_disposed_status_and_books_trigram.sql`. Marking `disposed` requires a non-empty `reason` (`CatalogService.mark_copy`). |
 | **`loans.status`** | `active`, `returned`, `overdue`, `lost` | `CHECK` constraint in migrations `0002`/`0003`. |
 | **`reservations.status`** | `waiting`, `ready`, `fulfilled`, `cancelled`, `expired` | `CHECK` constraint in migrations `0002`/`0003`. |
-| **`fines.paid`** | `0` (unpaid), `1` (paid) | Integer flag (see `0010_perf_indexes.sql` `idx_fines_paid_id`). |
+| **`fines.paid`** *(legacy table; unused)* | `0` (unpaid), `1` (paid) | Legacy schema retained in migrations `0001..0012` for backward compatibility; fine/billing/payment feature removed. |
 
 ---
 
@@ -55,7 +55,7 @@ Quick reference for enums, formats, Thai UI/error literals, and cross-cutting na
 ---
 
 ## 4. Coding & API Conventions
-- **Result API Split**: Older services (`CatalogService`, `LoanService`, `FineService`, `ReservationService`, `StudentService`, `EnrollmentService`) use `Result.success()` / `Result.fail()` (`.ok` / `.data` / `.error`); newer modules (`isbn_service`, `chulabook_service`, `book_transfer_service`, `student_sync_*`, `db_transfer/*`) use `Ok()` / `Err()` (`.is_ok()` / `.is_err()` / `.unwrap()`). Both construct the same `Result[T, E]` dataclass — see [[wiki/architecture/result-type|Rust-Style Result Type & Crash Guards]].
+- **Result API Split**: Older services (`CatalogService`, `LoanService`, `ReservationService`, `StudentService`, `EnrollmentService`) use `Result.success()` / `Result.fail()` (`.ok` / `.data` / `.error`); newer modules (`isbn_service`, `chulabook_service`, `book_transfer_service`, `student_sync_*`, `db_transfer/*`) use `Ok()` / `Err()` (`.is_ok()` / `.is_err()` / `.unwrap()`). Both construct the same `Result[T, E]` dataclass — see [[wiki/architecture/result-type|Rust-Style Result Type & Crash Guards]].
 - **Qt `@Slot` Guard Placement**: `@safe_slot_*` must sit **directly beneath `@Slot(...)`** so PySide6 registers the guarded wrapper.
 - **QML `objectName` Convention**: Tests locate controls via `findChild(QObject, "<objectName>")` (e.g., `btnExportPdfSheet`, `tabSystemLogs`, `chkErrorsOnly`). Repeater/ListView delegates are tested via standalone `QQmlComponent` instantiation.
 - **QML Alignment Rule (AGENTS #7)**: `TextInput.AlignLeft` / `Text.AlignLeft` (`1`) and `AlignVCenter` (`128`, **not** `4` which is `AlignHCenter`), with `leftPadding >= 12`.
@@ -72,6 +72,6 @@ Quick reference for enums, formats, Thai UI/error literals, and cross-cutting na
 - [[wiki/architecture/lan-protocol|LAN Client/Server Protocol]]
 - [[wiki/database/schema|SQLite Schema & Migrations]]
 - [[wiki/services/student-service|Student & Enrollment Services]]
-- [[wiki/services/library-services|Catalog, Loans & Fines Services]]
+- [[wiki/services/library-services|Catalog, Loans & Reservations Services]]
 - [[wiki/services/isbn-and-barcode|ISBN & Barcode Label Services]]
 - [[wiki/apps/common-qml|Common QML Components Library]]

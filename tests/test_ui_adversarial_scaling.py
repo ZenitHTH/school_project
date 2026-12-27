@@ -161,7 +161,6 @@ def test_delegate_instantiation_under_active_scale(qapp, tmp_path):
 
         targets = [
             (["navBtnCirculation", "subTabLoans"], "activeLoanList", "activeLoansView"),
-            (["navBtnCirculation", "subTabFines"], "fineList", "finesView"),
             (["navBtnCategories"], "genBarcodesList", "categoryScreen"),
             (["navBtnLogs"], "logList", "logList"),
         ]
@@ -192,18 +191,17 @@ def test_delegate_instantiation_under_active_scale(qapp, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Test 3: Extreme Long Thai Strings Resiliency (Active Loans & Fines)
+# Test 3: Extreme Long Thai Strings Resiliency (Active Loans)
 # ---------------------------------------------------------------------------
 
 def test_extreme_thai_strings_librarian_views(qapp, tmp_path):
-    """Verify extreme long Thai strings in book title, borrower name, and fine reason."""
+    """Verify extreme long Thai strings in book title and borrower name."""
     engine, conn, adapter, win = _create_librarian_window(tmp_path)
     try:
         _pump_events(qapp)
 
         long_title = "วรรณคดีและวรรณกรรมไทยประวัติศาสตร์ฉบับพิเศษ" * 6  # ~250 chars
         long_author = "ศาสตราจารย์เกียรติคุณ ดร. นายแพทย์ผู้เชี่ยวชาญพิเศษ" * 3
-        long_reason = "ทำหนังสือชำรุดเสียหายหนักมากจนปกฉีกขาดเป็นสองท่อน" * 4
 
         assert json.loads(adapter.addBook(long_title, author=long_author, barcodes_csv="1"))["ok"] is True
         conn.execute("""
@@ -215,12 +213,6 @@ def test_extreme_thai_strings_librarian_views(qapp, tmp_path):
         row = conn.execute("SELECT barcode FROM book_copies LIMIT 1").fetchone()
         co_res = json.loads(adapter.checkout(88888, row["barcode"]))
         assert co_res["ok"] is True
-        loan_id = co_res["data"]["loan_id"]
-        conn.execute(
-            "INSERT INTO fines (loan_id, amount, reason, paid) VALUES (?, 120.0, ?, 0)",
-            (loan_id, long_reason),
-        )
-        conn.commit()
 
         # Navigate to Circulation -> Active Loans
         win.findChild(object, "navBtnCirculation").clicked.emit()
@@ -230,13 +222,6 @@ def test_extreme_thai_strings_librarian_views(qapp, tmp_path):
         assert win.findChild(object, "activeLoansView").property("visible") is True
         active_list = win.findChild(object, "activeLoanList")
         assert active_list.property("count") == 1
-
-        # Navigate to Fines tab
-        win.findChild(object, "subTabFines").clicked.emit()
-        _pump_events(qapp)
-        assert win.findChild(object, "finesView").property("visible") is True
-        fine_list = win.findChild(object, "fineList")
-        assert fine_list.property("count") == 1
 
         # Churn scales with long strings loaded and verify fontScale updates + resets cleanly
         settings = win.findChild(object, "settingsView")
@@ -248,7 +233,7 @@ def test_extreme_thai_strings_librarian_views(qapp, tmp_path):
         settings.findChild(object, "btnResetSettings").clicked.emit()
         _pump_events(qapp)
         assert win.property("fontScale") == 1.0
-        assert fine_list.property("count") == 1
+        assert active_list.property("count") == 1
     finally:
         _cleanup_window(qapp, engine, conn, win)
 

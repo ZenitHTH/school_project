@@ -157,11 +157,6 @@ def test_wrapped_circulation_view_and_student_snapshot_export(qapp, tmp_path):
         assert circ_view.property("currentSubTab") == 1
         assert win.findChild(QObject, "activeLoanModel").property("count") == 1
 
-        # Switch to Fines sub-tab on same page
-        win.findChild(QObject, "subTabFines").clicked.emit()
-        _flush(qapp)
-        assert circ_view.property("currentSubTab") == 2
-
         # Navigate to Student Sync / Import / Export and export snapshot
         win.findChild(QObject, "navBtnStudentSync").clicked.emit()
         _flush(qapp)

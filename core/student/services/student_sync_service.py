@@ -33,7 +33,6 @@ def _check_replace_blockers(conn: sqlite3.Connection) -> Optional[str]:
     existing = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     checks = (
         ("loans", "SELECT COUNT(*) FROM loans WHERE status IN ('active', 'overdue')", "active loan(s)"),
-        ("fines", "SELECT COUNT(*) FROM fines WHERE paid = 0", "unpaid fine(s)"),
         ("reservations", "SELECT COUNT(*) FROM reservations WHERE status IN ('waiting', 'ready')", "active reservation(s)"),
     )
     for tbl, sql, label in checks:

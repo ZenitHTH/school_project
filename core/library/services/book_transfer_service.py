@@ -16,7 +16,7 @@ from core.shared.result import Err, Ok, Result
 from core.shared.result_guards import catch_result
 
 _CORE_TABLES = ("categories", "books", "book_copies")
-_CIRC_TABLES = ("loans", "reservations", "fines", "book_copy_status_log")
+_CIRC_TABLES = ("loans", "reservations", "book_copy_status_log")
 _TABLE_SPECS = {
     "categories": (("category_id", "INTEGER PRIMARY KEY"), ("name", "TEXT NOT NULL")),
     "books": (
@@ -28,7 +28,6 @@ _TABLE_SPECS = {
     "book_copies": (("copy_id", "INTEGER PRIMARY KEY"), ("book_id", "INTEGER NOT NULL"), ("barcode", "TEXT"), ("status", "TEXT NOT NULL")),
     "loans": (("loan_id", "INTEGER PRIMARY KEY"), ("copy_id", "INTEGER NOT NULL"), ("student_id", "INTEGER NOT NULL"), ("borrowed_at", "TEXT NOT NULL"), ("due_at", "TEXT NOT NULL"), ("returned_at", "TEXT"), ("status", "TEXT NOT NULL")),
     "reservations": (("reservation_id", "INTEGER PRIMARY KEY"), ("book_id", "INTEGER NOT NULL"), ("student_id", "INTEGER NOT NULL"), ("reserved_at", "TEXT NOT NULL"), ("status", "TEXT NOT NULL")),
-    "fines": (("fine_id", "INTEGER PRIMARY KEY"), ("loan_id", "INTEGER NOT NULL"), ("amount", "REAL NOT NULL"), ("reason", "TEXT NOT NULL"), ("paid", "INTEGER NOT NULL"), ("paid_at", "TEXT")),
     "book_copy_status_log": (("id", "INTEGER PRIMARY KEY"), ("copy_id", "INTEGER NOT NULL"), ("old_status", "TEXT NOT NULL"), ("new_status", "TEXT NOT NULL"), ("reason", "TEXT"), ("changed_at", "TEXT NOT NULL")),
 }
 
@@ -108,7 +107,6 @@ def _load_import_bundle(input_path: str) -> Result[tuple[str, dict[str, list[dic
 def _check_replace_blockers(conn: sqlite3.Connection) -> Optional[str]:
     checks = (
         ("SELECT COUNT(*) FROM loans WHERE status IN ('active', 'overdue')", "active loan(s)"),
-        ("SELECT COUNT(*) FROM fines WHERE paid = 0", "unpaid fine(s)"),
         ("SELECT COUNT(*) FROM reservations WHERE status IN ('waiting', 'ready')", "active reservation(s)"),
     )
     for sql, label in checks:
@@ -276,7 +274,10 @@ def apply_books_import(conn: sqlite3.Connection, input_path: str, mode: Literal[
     with conn:
         cur = conn.cursor()
         if mode == "replace":
-            for tbl in ("fines", "loans", "reservations", "book_copy_status_log", "book_copies", "books", "categories"):
+            # Defensive cleanup for legacy DBs that still have a fines table referencing loans
+            if cur.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fines'").fetchone():
+                cur.execute("DELETE FROM fines")
+            for tbl in ("loans", "reservations", "book_copy_status_log", "book_copies", "books", "categories"):
                 cur.execute(f"DELETE FROM {tbl}")
         cat_id_map, cat_name_map = _resolve_categories(cur, bundle["categories"])
         book_id_map, added_books = _upsert_books(cur, bundle["books"], cat_id_map, cat_name_map)

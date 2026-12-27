@@ -10,7 +10,6 @@ import pytest
 
 from core.library.services import book_transfer_service, chulabook_service, label_service
 from core.library.services.catalog_service import CatalogService
-from core.library.services.fine_service import FineService
 from core.library.services.isbn_providers import _fetch_json
 from core.library.services.isbn_service import IsbnLookupService
 from core.library.services.loan_service import LoanService
@@ -101,7 +100,6 @@ def test_non_result_helpers_remain_unguarded():
     for fn in (
         label_service.export_label_sheet_pdf,
         _fetch_json,
-        FineService.get_unpaid_total,
         StudentService.get_status,
         ReservationService.has_waiting,
         ReservationService.promote_next,
@@ -120,8 +118,6 @@ def test_non_result_helpers_remain_unguarded():
         ("smte.library.catalog", lambda: CatalogService(_BrokenConn()).adjust_total_copies(1, 3)),
         ("smte.library.loan", lambda: LoanService(_BrokenConn()).checkout(1001, book_id=1)),
         ("smte.library.loan", lambda: LoanService(_BrokenConn()).get_active_loans()),
-        ("smte.library.fine", lambda: FineService(_BrokenConn()).list_fines()),
-        ("smte.library.fine", lambda: FineService(_BrokenConn()).assess_overdue(1, 5)),
         ("smte.library.reservation", lambda: ReservationService(_BrokenConn()).list_reservations()),
         ("smte.library.transfer", lambda: book_transfer_service.export_books_db(_BrokenConn(), "out.sqlite", "sqlite")),
         ("smte.student", lambda: StudentService(_BrokenConn()).get(1001)),

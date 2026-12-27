@@ -17,12 +17,12 @@ tests:
   - tests/test_security_adapters.py
   - tests/test_app_logging_wiring.py
   - tests/test_qml_loads.py
-last_synced: 19061d9
+last_synced: bff5f4a
 ---
 
 # Librarian Management App Architecture (`apps/librarian_management_app/`)
 
-Desktop library administration app providing catalog management, ISBN autofill, deterministic barcode generation & A4 PDF label printing, circulation desk (checkout/return/fines), unified student sync, book DB transfer, and the embedded HTTP/UDP LAN server for [[wiki/apps/booth-app|Self-Service Booth]].
+Desktop library administration app providing catalog management, ISBN autofill, deterministic barcode generation & A4 PDF label printing, circulation desk (checkout/return), unified student sync, book DB transfer, and the embedded HTTP/UDP LAN server for [[wiki/apps/booth-app|Self-Service Booth]]. *(Fine/billing/payment system removed.)*
 
 ---
 
@@ -34,7 +34,7 @@ apps/librarian_management_app/
 │   ├── librarian_admin_adapter.py       # LibrarianAdminAdapter facade (463L; inherits mixins + SettingsAdapterMixin)
 │   ├── adapter_helpers.py               # _json_result, _json_list, sync/transfer serializers, _IsbnWorkerSignals
 │   ├── catalog_mixin.py                 # CatalogAdapterMixin (catalog/category/barcode/label PDF slots)
-│   ├── circulation_mixin.py             # CirculationAdapterMixin (loan/return/renew/history/fine slots)
+│   ├── circulation_mixin.py             # CirculationAdapterMixin (loan/return/renew/history slots)
 │   └── lan_config_mixin.py              # LanConfigAdapterMixin (LAN info/config/live-apply slots)
 └── qml/
     ├── Main.qml                         # SidebarNav + StackLayout (0..8) + orchestration helpers
@@ -44,10 +44,9 @@ apps/librarian_management_app/
     │   └── SidebarNavItem.qml           # Icon + label row button (expanded or slim icon rail)
     ├── views/
     │   ├── BookCatalogView.qml          # Stack 0: Catalog search, category filter, ChulaBook check
-    │   ├── CirculationAndStatusView.qml # Stack 1: Segmented wrapper for Desk / Loans / Fines
+    │   ├── CirculationAndStatusView.qml # Stack 1: Segmented wrapper for Desk / Loans
     │   ├── CirculationDeskView.qml      # Sub-tab 0: Checkout & Return by barcode
     │   ├── ActiveLoansView.qml          # Sub-tab 1: Active borrowed books
-    │   ├── FinesManagementView.qml      # Sub-tab 2: Unpaid / paid fines ledger
     │   ├── LanServerSettingsView.qml    # Stack 2: Wraps SettingsLanServerCard
     │   ├── StudentSyncView.qml          # Stack 3: Student import/sync (.xlsx/.sqlite) + snapshot export
     │   ├── BookTransferSettingsView.qml # Stack 4: Wraps DatabaseTransferCard
@@ -81,12 +80,11 @@ apps/librarian_management_app/
 - `detectChulabook()` calls `librarianAdmin.detectChulabookBooks()` to flag catalog books found only in ChulaBook.
 - `EditBookDialog.qml` edits metadata and supports copy count adjustments (`getBookCopiesDetail`, `adjustBookCopies`), blocking reductions below active loan count.
 
-### 3.2 Circulation Desk, Loans & Fines (`CirculationAndStatusView.qml`, Stack 1)
-- Consolidates three sub-tabs under a segmented pill bar with live count badges:
+### 3.2 Circulation Desk & Active Loans (`CirculationAndStatusView.qml`, Stack 1)
+- Consolidates two sub-tabs under a segmented pill bar with live count badges (`subTabFines` / `FinesManagementView.qml` removed):
   - `subTabDesk` (`CirculationDeskView.qml`): `searchStudents`, `checkout`, `returnByBarcode`.
   - `subTabLoans` (`ActiveLoansView.qml`): `getActiveLoans`.
-  - `subTabFines` (`FinesManagementView.qml`): `listFines`, `payFine`.
-- Checkout blocks non-`active` students, unpaid fines above threshold, and max concurrent loans (see [[wiki/services/library-services|Library Services]]).
+- Checkout blocks non-`active` students and max concurrent loans (see [[wiki/services/library-services|Library Services]]).
 
 ### 3.3 Book Registration, Live Preview & Inventory (`BookRegistrationView.qml` + `BookInventoryRightPane.qml`, Stack 6)
 - Renamed from `BarcodeGeneratorView.qml` in Wave 5 (all internal `objectName`s preserved):

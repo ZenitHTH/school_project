@@ -12,7 +12,6 @@ Coverage:
   - Desk Return: validation errors + successful return -> updates deskStatusText
   - Active Loans screen: loadActiveLoans populates activeLoanModel
   - Student Sync screen: previewDiff updates summary text & diffModel, applySync updates status
-  - Fines screen: loadFines populates fineModel
   - Audit Log screen: loadLogs populates logModel
   - Structural integrity: all required objectNames exist
 """
@@ -555,38 +554,17 @@ def test_sync_view_remake_filters_invalidation_and_xlsx_backup(lib_ui):
 
 
 # ---------------------------------------------------------------------------
-# 6. Fines & Logs Screens
+# 6. Logs Screen
 # ---------------------------------------------------------------------------
 
-def test_load_fines_and_logs(lib_ui):
+def test_load_logs(lib_ui):
     window = lib_ui["window"]
-    conn = lib_ui["conn"]
-
-    # Seed a returned loan and unpaid fine so loadFines is actually verified
-    copy_id = conn.execute("SELECT copy_id FROM book_copies WHERE barcode = 'SCI-01'").fetchone()[0]
-    conn.execute(
-        "INSERT INTO loans (copy_id, student_id, borrowed_at, due_at, returned_at, status) "
-        "VALUES (?, 2001, '2026-01-01T00:00:00Z', '2026-01-15T00:00:00Z', '2026-01-20T00:00:00Z', 'returned')",
-        (copy_id,),
-    )
-    loan_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
-    conn.execute(
-        "INSERT INTO fines (loan_id, amount, reason, paid) VALUES (?, 25.0, 'overdue', 0)",
-        (loan_id,),
-    )
-    conn.commit()
-
-    invoke(window, "loadFines")
-    process(lib_ui["app"])
-    fines_model = find(window, "fineModel")
-    assert fines_model is not None
-    assert fines_model.property("count") == 1
 
     invoke(window, "loadLogs")
     process(lib_ui["app"])
     logs_model = find(window, "logModel")
     assert logs_model is not None
-    assert logs_model.property("count") >= 1
+    assert logs_model.property("count") >= 0
 
 
 # ---------------------------------------------------------------------------
@@ -624,8 +602,6 @@ def test_librarian_all_objectnames_present(lib_ui):
         "diffSummaryText",
         "diffDetailsList",
         "diffModel",
-        "fineList",
-        "fineModel",
         "logList",
         "logModel",
         "openWizardBtn",

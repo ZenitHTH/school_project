@@ -97,12 +97,6 @@ def test_librarian_loans_fines_and_category_views(qapp, tmp_path):
         active_list = win.findChild(object, "activeLoanList")
         assert active_list is not None and active_list.isVisible() is True
 
-        win.findChild(object, "subTabFines").clicked.emit()
-        _pump_events(qapp)
-        assert circ_view.property("currentSubTab") == 2
-        fine_list = win.findChild(object, "fineList")
-        assert fine_list is not None and fine_list.isVisible() is True
-
         win.findChild(object, "navBtnCategories").clicked.emit()
         _pump_events(qapp)
         combo = win.findChild(object, "barcodeCategoryFilterCombo")

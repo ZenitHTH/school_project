@@ -2,13 +2,24 @@
 owners:
   - wiki/log.md
   - wiki/logs/archive-2026.md
-last_synced: 19061d9
+last_synced: bff5f4a
 ---
 
 # Wiki Revision Log
 
 Recent architectural updates, refactorings, and knowledge ingestions are tracked here.
 Older entries (2026-10-01 through 2026-12-03, commit `b260b0c`) are preserved verbatim in [[wiki/logs/archive-2026|2026 Archive]].
+
+## [2026-12-27] refactor | Remove Unused Fine / Billing / Payment System (`618 passed, 1 xfailed`)
+- **Deleted**: `data/repositories/fine_repo.py`, `core/library/services/fine_service.py`, `apps/librarian_management_app/qml/views/FinesManagementView.qml`.
+- **Updated**:
+  - `data/repositories/__init__.py` & `loan_repo.py` (dropped `fine_repo` export and `LEFT JOIN fines` / `fine_amount` / `fine_paid` columns).
+  - `core/library/policy.py` & `loan_service.py` (removed fee fields, `FineService` dependency, unpaid-fine checkout block, `_assess_overdue_fine`, and `"fine"` key from `return_book`).
+  - `core/library/services/book_transfer_service.py` (removed `"fines"` from `_CIRC_TABLES`/`_TABLE_SPECS`/`_check_replace_blockers`; kept guarded `DELETE FROM fines` if table exists before `DELETE FROM loans` in `replace` for legacy DB FK safety).
+  - `core/student/services/student_sync_service.py` (removed unpaid `fines` replace blocker).
+  - `apps/librarian_management_app/`: removed `FineService` from `librarian_admin_adapter.py`, `listFines`/`payFine` from `circulation_mixin.py`, `fineList`/`fineModel`/`loadFines` from `Main.qml`, and `subTabFines`/`FinesManagementView` from `CirculationAndStatusView.qml`.
+- **Backward Compatibility**: SQLite migrations `0001..0012` keep the legacy `fines` table schema untouched.
+- **Verification**: Full suite **`.venv/bin/pytest tests/`** → **`618 passed, 1 xfailed in 58.10s`** (only xfail is deferred `test_books_replace_preserves_returned_loans`).
 
 ## [2026-12-27] fix | Real-Data Repair Wave (`623 passed, 1 xfailed`)
 - **Importers (`student-importer`)**: Matched grade/aux sheet names using `.strip()` while indexing `wb[raw_name]` across `roster_parser.py`, `snapshot_extractor.py`, `xlsx_validator.py`, `build_db.py`, and `aux_sheet_parser.py`; collapsed internal whitespace in `roster_parser.split_name`.

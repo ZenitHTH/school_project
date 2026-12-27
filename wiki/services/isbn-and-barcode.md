@@ -21,12 +21,12 @@ tests:
   - tests/test_ui_isbn_scanning.py
   - tests/test_ui_chulabook_detection.py
   - tests/test_ui_barcode_generator_fields.py
-last_synced: 19061d9
+last_synced: bff5f4a
 ---
 
 # ISBN Lookup & Barcode Label Services
 
-Detailed reference for the metadata lookup pipeline (`isbn_service`, `isbn_providers`, `primo_title_cleaner`, `seed_detail_parser`, `chulabook_service`) and A4 Code128-B PDF barcode label rendering (`label_service`, `label_qt_renderer`). For catalog, loan, fine, reservation, and book-transfer services, see [[wiki/services/library-services|Library Services]].
+Detailed reference for the metadata lookup pipeline (`isbn_service`, `isbn_providers`, `primo_title_cleaner`, `seed_detail_parser`, `chulabook_service`) and A4 Code128-B PDF barcode label rendering (`label_service`, `label_qt_renderer`). For catalog, loan, reservation, and book-transfer services, see [[wiki/services/library-services|Library Services]].
 
 ---
 
@@ -137,7 +137,7 @@ In Wave 5, `isbn_providers.py` (277L) was split into focused modules while prese
 ## 5. Known Caveats / Code Drift
 
 - **Chulabook Missing Publisher**: `api.chulabook.com` returns `pbls_code` with no publisher name, so `parse_chulabook_detail` intentionally emits `publisher: ""`.
-- **Result API Split**: `isbn_service.py` and `chulabook_service.py` return `Ok`/`Err` (`.is_err()`/`.unwrap()`), whereas `catalog_service.py`, `loan_service.py`, `fine_service.py`, and `reservation_service.py` use `Result.success`/`Result.fail` (`.ok`/`.data`).
+- **Result API Split**: `isbn_service.py` and `chulabook_service.py` return `Ok`/`Err` (`.is_err()`/`.unwrap()`), whereas `catalog_service.py`, `loan_service.py`, and `reservation_service.py` use `Result.success`/`Result.fail` (`.ok`/`.data`).
 - *(Resolved in Wave 4 / Wave 5 / Real-Data Repair: `BookRegistrationView.qml` and `BookActionDialogs.qml` invoke async `fetchIsbnMetadataAsync` with monotonic `_isbn_req_seq` stale-response dropping and `"isbn"` payload checks, autofill-only clearing on ISBN change, title-mismatch guard before `saveExistingBookCopies`, and `_preserveOnReopen` reset semantics in `addBookDialog.onAboutToShow`; `isbn_cache` DDL moved into `data/migrations/0012_isbn_cache.sql` and `_query_cache` returns `published_year`.)*
 
 ---

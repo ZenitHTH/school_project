@@ -260,7 +260,7 @@ def test_backup_rotates_to_10_files_and_fails_closed_on_backup_error(lib_db, tmp
     assert "disk full" in (fail_res.error or "")
 
 
-def test_replace_mode_blocks_on_active_loan_unpaid_fine_or_active_reservation(lib_db, tmp_path):
+def test_replace_mode_blocks_on_active_loan_or_active_reservation(lib_db, tmp_path):
     conn, db_path = lib_db
     _seed_student(conn, 6001, "นายมี ภาระ", status="active")
     b_id = book_repo.add_book(conn, title="เคมี")
@@ -274,21 +274,14 @@ def test_replace_mode_blocks_on_active_loan_unpaid_fine_or_active_reservation(li
     assert p1.ok and p1.data["can_apply"] is False and "loan" in p1.data["blocked_reason"].lower()
     assert not apply_student_sync(conn, str(xlsx_path), mode="replace", db_path=str(db_path)).ok
 
-    # 2. Returned loan + unpaid fine blocks replace
+    # 2. Returned loan + waiting reservation blocks replace
     conn.execute("UPDATE loans SET status = 'returned', returned_at = '2026-10-10T00:00:00Z' WHERE loan_id = ?", (loan_id,))
-    conn.execute("INSERT INTO fines (loan_id, amount, reason, paid) VALUES (?, 20.0, 'late', 0)", (loan_id,))
-    conn.commit()
-    p2 = preview_student_sync(conn, str(xlsx_path), mode="replace")
-    assert p2.ok and p2.data["can_apply"] is False and "fine" in p2.data["blocked_reason"].lower()
-
-    # 3. Paid fine + waiting reservation blocks replace
-    conn.execute("UPDATE fines SET paid = 1, paid_at = '2026-10-11T00:00:00Z'")
     conn.execute("INSERT INTO reservations (book_id, student_id, reserved_at, status) VALUES (?, 6001, '2026-10-12T00:00:00Z', 'waiting')", (b_id,))
     conn.commit()
-    p3 = preview_student_sync(conn, str(xlsx_path), mode="replace")
-    assert p3.ok and p3.data["can_apply"] is False and "reservation" in p3.data["blocked_reason"].lower()
+    p2 = preview_student_sync(conn, str(xlsx_path), mode="replace")
+    assert p2.ok and p2.data["can_apply"] is False and "reservation" in p2.data["blocked_reason"].lower()
 
-    # 4. Cancelled reservation -> replace succeeds without breaking historical loan FK
+    # 3. Cancelled reservation -> replace succeeds without breaking historical loan FK
     conn.execute("UPDATE reservations SET status = 'cancelled'")
     conn.commit()
     ok_res = apply_student_sync(conn, str(xlsx_path), mode="replace", db_path=str(db_path))

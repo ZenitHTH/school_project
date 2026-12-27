@@ -24,7 +24,7 @@ ADAPTER_TARGETS: List[Tuple[str, str]] = [
 EXPECTED_LIST_SLOTS = {
     "searchStudents", "searchBooks", "getBooksWithBarcodes", "getCategories",
     "getActiveLoans", "getStudentBorrowHistory", "getCopyBorrowHistory",
-    "listFines", "listCategories", "getBooksInCategory", "getActivityLogs",
+    "listCategories", "getBooksInCategory", "getActivityLogs",
 }
 EXPECTED_DICT_SLOTS = {
     "getBook", "getStudent", "getHistory", "getLanServerInfo",
@@ -65,7 +65,7 @@ def _collect_slot_decorators() -> Dict[str, Tuple[List[str], List[ast.expr]]]:
 def test_every_adapter_slot_has_matching_safe_slot_guard():
     """Verify 100% of @Slot methods have matching @safe_slot_* right below @Slot."""
     slots = _collect_slot_decorators()
-    assert len(slots) >= 84
+    assert len(slots) >= 82
     for qual, (names, raw_decs) in slots.items():
         method_name = qual.split(".", 1)[1]
         last_slot_idx = max(i for i, n in enumerate(names) if n == "Slot")

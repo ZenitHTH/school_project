@@ -7,7 +7,7 @@ tests:
   - tests/test_service_crash_guards.py
   - tests/test_adapter_crash_guards.py
   - tests/test_safe_boundaries.py
-last_synced: b260b0c
+last_synced: bff5f4a
 ---
 
 # Rust-Style Result Type & Crash Guards
@@ -41,7 +41,7 @@ Both styles produce identical `Result` instances, with each module consistently 
 
 | Style | Modules |
 |---|---|
-| `Result.success(...)` / `Result.fail(...)` (legacy) | `core/importers/{build_db,xlsx_diff_importer,xlsx_validator}.py`, `core/library/services/{catalog,fine,loan,reservation}_service.py`, `core/student/services/{enrollment,student}_service.py`, `data/sync/{apply,diff,export}.py`, `core/shared/result_guards.py` |
+| `Result.success(...)` / `Result.fail(...)` (legacy) | `core/importers/{build_db,xlsx_diff_importer,xlsx_validator}.py`, `core/library/services/{catalog,loan,reservation}_service.py`, `core/student/services/{enrollment,student}_service.py`, `data/sync/{apply,diff,export}.py`, `core/shared/result_guards.py` |
 | `Ok(...)` / `Err(...)` (Rust-style) | `core/library/services/{book_transfer,chulabook,isbn}_service.py`, `core/student/services/{student_sync_loader,student_sync_service}.py`, `core/shared/settings_service.py`, `core/shared/db_transfer/{backup,manifest,sqlite_io,xlsx_io}.py` |
 
 ---

@@ -3,7 +3,7 @@ owners:
   - wiki/
   - AGENTS.md
   - CLAUDE.md
-last_synced: 19061d9
+last_synced: bff5f4a
 ---
 
 # LLM Wiki Index — School Project (SMTE)
@@ -11,7 +11,7 @@ last_synced: 19061d9
 Welcome to the internal, persistent knowledge base for the **School Project (SMTE)**.
 This wiki synthesizes all architecture, database schemas, core business logic, UI adapters, shared components, and developer tooling into concise, interlinked pages. Consult these pages first before scanning raw source files.
 
-> **Version**: `1.3.3` (`VERSION`) | **Baseline**: branch `dev`, HEAD `19061d9` (+ Real-Data Repair Wave synced)
+> **Version**: `1.3.3` (`VERSION`) | **Baseline**: branch `dev`, HEAD `bff5f4a` (fine/billing/payment system removed)
 
 ---
 
@@ -35,7 +35,7 @@ This wiki synthesizes all architecture, database schemas, core business logic, U
 
 ## ⚙️ Services & Business Logic
 - [[wiki/services/student-service|Student & Enrollment Services]] — Status transition state machine (`LEGAL_STATUS_TRANSITIONS`), class promotions, ID renumbering with cascade, and `search_parser`.
-- [[wiki/services/library-services|Catalog, Loans & Fines Services]] — `LibraryPolicy`, `CatalogService`, `LoanService`, `FineService`, `ReservationService`, and `book_transfer_service`.
+- [[wiki/services/library-services|Catalog, Loans & Reservations Services]] — `LibraryPolicy`, `CatalogService`, `LoanService`, `ReservationService`, and `book_transfer_service` *(fine/billing/payment system removed)*.
 - [[wiki/services/isbn-and-barcode|ISBN & Barcode Label Services]] — 5-provider ISBN fallback chain (`isbn_http`, `isbn_parsers`, `isbn_providers`), ChulaBook detector, security guards, stdlib PDF 1.4 Code128-B, and Qt `QPdfWriter` + `pythainlp` `newmm` renderer.
 - [[wiki/services/excel-diff-importer|Excel Diff Roster Importer]] — `xlsx_validator`, `roster_parser`, `aux_sheet_parser`, `snapshot_extractor`, `xlsx_diff_importer`, and `build_db`.
 - [[wiki/services/sync-service|Air-Gapped Sync, Unified Student Sync & Snapshot Export]] — Unified `.xlsx` / `snapshot.sqlite` / `db_transfer` sync, 10-file rotating backups, hash verification, and legacy `data/sync/*`.

@@ -6,7 +6,7 @@ owners:
   - launcher.py
   - core/shared/result.py
   - core/shared/result_guards.py
-last_synced: d995b7f
+last_synced: bff5f4a
 ---
 
 # School Project Architecture Overview
@@ -38,7 +38,7 @@ flowchart TD
     subgraph CORE["Core Services & Importers (@catch_result)"]
         STU["core/student/\n(StudentService, EnrollmentService,\nstudent_sync_*)"]
         IMP["core/importers/\n(xlsx_validator, roster_parser,\nsnapshot_extractor, xlsx_diff_importer, build_db)"]
-        LIB["core/library/\n(CatalogService, LoanService, FineService,\nReservationService, book_transfer_service)"]
+        LIB["core/library/\n(CatalogService, LoanService,\nReservationService, book_transfer_service)"]
         ISBN["ISBN & Labels\n(IsbnLookupService, isbn_{http,parsers,providers},\nchulabook_service, label_service, label_qt_renderer)"]
     end
 
@@ -102,7 +102,7 @@ flowchart TD
    - Authoritative source for student identities.
    - Exports `snapshot.sqlite` for air-gapped transfer to the library system.
 2. **[[wiki/apps/librarian-management-app|Librarian Management App]] (`apps/librarian_management_app`)**:
-   - Manages book catalog, barcode printing (A4 PDF label sheets), active loans, overdue fines, and categories.
+   - Manages book catalog, barcode printing (A4 PDF label sheets), active loans, and categories.
    - Ingests student snapshot diffs (`snapshot.sqlite`, `db_transfer` bundles) and monthly `.xlsx` rosters.
    - Hosts an embedded stdlib HTTP/1.1 keep-alive server (`BoothLanServer`, default port `8765`) and UDP discovery responder (`LanDiscoveryResponder`, default port `8766`) managed by `LanServiceManager` on a `check_same_thread=False` SQLite connection guarded by a `threading.Lock` — see [[wiki/architecture/lan-protocol|LAN Client/Server Protocol]].
 3. **[[wiki/apps/booth-app|Self-Service Kiosk Booth App]] (`apps/booth_app`)**:

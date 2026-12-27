@@ -13,7 +13,7 @@ tests:
   - tests/test_sync_edge_cases.py
   - tests/test_db_transfer_core.py
   - tests/test_security_rce.py
-last_synced: d995b7f
+last_synced: bff5f4a
 ---
 
 # Air-Gapped Sync, Unified Student Sync & Snapshot Architecture
@@ -61,7 +61,7 @@ Both functions validate `mode` (`"merge"` | `"replace"`) and `missing_policy` (`
 - **`preview_student_sync(conn, file_path, mode="merge", missing_policy="mark_transferred_out") -> Result[Dict[str, Any], str]`**:
   - Loads local students via `_LOCAL_STUDENTS_SQL` (latest enrollment by `academic_year DESC, semester DESC, id DESC`).
   - Computes `summary` (`new_count`, `changed_count`, `updated_count`, `status_changes_count`, `id_renumbered_count`, `missing_count`, `enrollment_count`), `new`, `changed` (`full_name`, `status`, `grade_level`, `room`), `id_renumbered`, `missing` (active local students absent from source and not renumbered), `warnings`, `can_apply`, and `blocked_reason`.
-  - In `"replace"` mode, `_check_replace_blockers` blocks if active/overdue `loans`, unpaid `fines` (`paid = 0`), or `waiting`/`ready` `reservations` exist.
+  - In `"replace"` mode, `_check_replace_blockers` blocks if active/overdue `loans` or `waiting`/`ready` `reservations` exist (`fines` blocker removed).
 - **`apply_student_sync(conn, file_path, mode="merge", missing_policy="mark_transferred_out", db_path="", actor="LIBRARIAN") -> Result[Dict[str, Any], str]`**:
   - Re-validates options, loads source, enforces `_check_replace_blockers` for `"replace"`, calls `_run_backup_if_file_backed` (`create_pre_import_backup(..., max_backups=10)` unless `:memory:`), then invokes `execute_apply_tx`.
 
@@ -93,7 +93,7 @@ Both functions validate `mode` (`"merge"` | `"replace"`) and `missing_policy` (`
 - **`data/sync/export.py` non-atomic write & missing `seq_no`**: deletes existing `output_path` via `os.remove` (`export.py:20-21`) and writes directly to the target path (no temp file + atomic `os.replace`). Exported `enrollments` schema omits `seq_no`.
 - **`_refresh_aux_tables` wipes aux tables on SQLite replace**: when `mode == "replace"` and source is `db_transfer_sqlite` or `snapshot_sqlite` (neither carries aux tables), all 5 aux tables are still deleted without re-population (`student_sync_apply.py:73-82`).
 - **`student_sync_apply._apply_id_changes` omits local `student_id_changes` insert**: assumes the source DB/snapshot owns the ID-change history table.
-- **`book_transfer_service` skips circulation re-import**: while `export_books_db(..., include_circulation=True)` exports `loans`, `reservations`, `fines`, and `book_copy_status_log`, `apply_books_import` does **not** re-import circulation tables (see [[wiki/services/library-services|Library Services]]).
+- **`book_transfer_service` skips circulation re-import**: while `export_books_db(..., include_circulation=True)` exports `loans`, `reservations`, and `book_copy_status_log`, `apply_books_import` does **not** re-import circulation tables (see [[wiki/services/library-services|Library Services]]).
 - **Legacy `data.sync.apply.apply_sync` still wired**: `librarian_admin_adapter.py:197` still invokes the legacy `apply_sync` (which skips backups and active-DB validation).
 
 ## Related Pages

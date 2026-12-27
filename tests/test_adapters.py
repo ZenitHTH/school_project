@@ -395,21 +395,6 @@ def test_librarian_list_categories(librarian_adapter):
     assert "นิยาย" in names
 
 
-def test_librarian_pay_fine(librarian_adapter):
-    adapter, conn = librarian_adapter
-    from data.repositories import book_repo, loan_repo, fine_repo
-    book_id = book_repo.add_book(conn, title="หนังสือค่าปรับ")
-    copy_ids = book_repo.add_copies(conn, book_id, barcodes=["FINE-01"])
-    loan_id = loan_repo.create_loan(
-        conn, copy_id=copy_ids[0], student_id=2001,
-        borrowed_at="2026-01-01T00:00:00", due_at="2026-01-15T00:00:00"
-    )
-    fine_id = fine_repo.create_fine(conn, loan_id=loan_id, amount=25.0, reason="overdue")
-    res = json.loads(adapter.payFine(fine_id))
-    assert res["ok"] is True
-    assert fine_repo.get_unpaid_fines_total(conn, 2001) == 0.0
-
-
 def test_librarian_get_activity_logs(librarian_adapter):
     adapter, _ = librarian_adapter
     adapter.addBook("กิจกรรม", "", "", "", "", "", "ACT-01")

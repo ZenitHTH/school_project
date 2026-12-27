@@ -14,10 +14,8 @@ Rectangle {
 
     property alias deskView: deskView
     property alias activeLoansView: activeLoansView
-    property alias finesView: finesView
     property alias subTabDesk: subTabDesk
     property alias subTabLoans: subTabLoans
-    property alias subTabFines: subTabFines
 
     property alias studentLookupInput: deskView.studentLookupInput
     property alias btnLookupStudent: deskView.btnLookupStudent
@@ -28,19 +26,15 @@ Rectangle {
     property alias deskStatusText: deskView.deskStatusText
     property alias activeLoanList: activeLoansView.activeLoanList
     property alias activeLoanModel: activeLoansView.activeLoanModel
-    property alias fineList: finesView.fineList
-    property alias fineModel: finesView.fineModel
 
     signal lookupStudentRequested()
     signal checkoutRequested()
     signal returnRequested()
     signal loadActiveLoansRequested()
-    signal loadFinesRequested()
 
     function switchSubTab(idx) {
         currentSubTab = idx
         if (idx === 1) loadActiveLoansRequested()
-        else if (idx === 2) loadFinesRequested()
     }
 
     component SegTabBtn: StyledButton {
@@ -147,14 +141,6 @@ Rectangle {
                             selected: root.currentSubTab === 1
                             onClicked: root.switchSubTab(1)
                         }
-                        SegTabBtn {
-                            id: subTabFines
-                            objectName: "subTabFines"
-                            text: "💰 ค่าปรับและการชำระ"
-                            badgeText: finesView.fineModel.count > 0 ? String(finesView.fineModel.count) : ""
-                            selected: root.currentSubTab === 2
-                            onClicked: root.switchSubTab(2)
-                        }
                     }
                 }
             }
@@ -189,13 +175,6 @@ Rectangle {
                 id: activeLoansView
                 objectName: "activeLoansView"
                 showHeader: false
-            }
-
-            FinesManagementView {
-                id: finesView
-                objectName: "finesView"
-                showHeader: false
-                onLoadFinesRequested: root.loadFinesRequested()
             }
         }
     }
