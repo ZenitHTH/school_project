@@ -62,46 +62,31 @@ class SettingsAdapterMixin:
         apply_qt_app_font(family, pixel_size)
 
     @Slot(result=str)
-    @safe_slot_result(logger_name="smte.adapter")
+    @safe_slot_result(logger_name="smte.diagnostics")
     def getLogInfo(self) -> str:
         """Return JSON metadata and file paths for the active application logs."""
-        try:
-            diag = _resolve_log_diagnostics()
-            app_name = self._resolve_log_app_name(diag)
-            paths = diag.get_log_paths(app_name=app_name)
-            return json.dumps({"ok": True, "data": paths}, ensure_ascii=False)
-        except Exception as exc:
-            logger.exception("Failed to get log info: %s", exc)
-            return json.dumps({"ok": False, "data": {}, "error": str(exc)}, ensure_ascii=False)
+        diag = _resolve_log_diagnostics()
+        app_name = self._resolve_log_app_name(diag)
+        paths = diag.get_log_paths(app_name=app_name)
+        return json.dumps({"ok": True, "data": paths}, ensure_ascii=False)
 
     @Slot(int, bool, result=str)
-    @safe_slot_result(logger_name="smte.adapter")
+    @safe_slot_result(logger_name="smte.diagnostics")
     def getSystemLogs(self, max_lines: int = 200, errors_only: bool = False) -> str:
         """Return JSON diagnostic log entries and crash excerpt for the active app."""
-        try:
-            diag = _resolve_log_diagnostics()
-            app_name = self._resolve_log_app_name(diag)
-            limit = max(1, int(max_lines)) if max_lines else 200
-            payload = diag.read_diagnostic_logs(
-                app_name=app_name, max_lines=limit, errors_only=bool(errors_only)
-            )
-            return json.dumps(payload, ensure_ascii=False)
-        except Exception as exc:
-            logger.exception("Failed to read system logs: %s", exc)
-            return json.dumps(
-                {"ok": False, "data": {"entries": [], "crash_excerpt": ""}, "error": str(exc)},
-                ensure_ascii=False,
-            )
+        diag = _resolve_log_diagnostics()
+        app_name = self._resolve_log_app_name(diag)
+        limit = max(1, int(max_lines)) if max_lines else 200
+        payload = diag.read_diagnostic_logs(
+            app_name=app_name, max_lines=limit, errors_only=bool(errors_only)
+        )
+        return json.dumps(payload, ensure_ascii=False)
 
     @Slot(result=str)
-    @safe_slot_result(logger_name="smte.adapter")
+    @safe_slot_result(logger_name="smte.diagnostics")
     def openLogFolder(self) -> str:
         """Open the OS log directory for the active app and return JSON result."""
-        try:
-            diag = _resolve_log_diagnostics()
-            app_name = self._resolve_log_app_name(diag)
-            result = diag.open_log_folder(app_name=app_name)
-            return json.dumps(result, ensure_ascii=False)
-        except Exception as exc:
-            logger.exception("Failed to open log folder: %s", exc)
-            return json.dumps({"ok": False, "path": "", "error": str(exc)}, ensure_ascii=False)
+        diag = _resolve_log_diagnostics()
+        app_name = self._resolve_log_app_name(diag)
+        result = diag.open_log_folder(app_name=app_name)
+        return json.dumps(result, ensure_ascii=False)

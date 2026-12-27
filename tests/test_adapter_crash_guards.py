@@ -26,6 +26,7 @@ EXPECTED_LIST_SLOTS = {
 EXPECTED_DICT_SLOTS = {
     "getBook", "getStudent", "getHistory", "getLanServerInfo",
     "getLanConfig", "getConnectionStatus", "configureConnection",
+    "getLatestEnrollmentTerm",
 }
 
 
@@ -61,7 +62,7 @@ def _collect_slot_decorators() -> Dict[str, Tuple[List[str], List[ast.expr]]]:
 def test_every_adapter_slot_has_matching_safe_slot_guard():
     """Verify 100% of @Slot methods have matching @safe_slot_* right below @Slot."""
     slots = _collect_slot_decorators()
-    assert len(slots) >= 85
+    assert len(slots) >= 84
     for qual, (names, raw_decs) in slots.items():
         method_name = qual.split(".", 1)[1]
         last_slot_idx = max(i for i, n in enumerate(names) if n == "Slot")
@@ -111,9 +112,9 @@ def test_librarian_adapter_slot_crash_guards(monkeypatch, caplog):
         monkeypatch.setattr(adapter.catalog_svc, "search", _boom)
         monkeypatch.setattr(adapter.catalog_svc, "get_book", _boom)
         monkeypatch.setattr("apps.librarian_management_app.adapters.librarian_admin_adapter._validate_input_path", _boom)
-        monkeypatch.setattr("apps.librarian_management_app.adapters.librarian_admin_adapter.apply_qt_app_font", _boom)
+        monkeypatch.setattr("core.shared.settings_adapter_mixin.apply_qt_app_font", _boom)
 
-        with caplog.at_level(logging.ERROR, logger="smte.librarian"):
+        with caplog.at_level(logging.ERROR, logger="smte"):
             res = json.loads(adapter.addBook("Book"))
             assert res["ok"] is False and "OperationalError" in res["error"] and res["data"] is None
             assert json.loads(adapter.searchBooks("x")) == []
@@ -122,7 +123,8 @@ def test_librarian_adapter_slot_crash_guards(monkeypatch, caplog):
             assert adapter.setAppFont("Sarabun", 14) is None
     finally:
         conn.close()
-    assert sum(1 for r in caplog.records if r.name == "smte.librarian" and r.exc_info) >= 5
+    assert sum(1 for r in caplog.records if r.name == "smte.librarian" and r.exc_info) >= 4
+    assert any(r.name == "smte.adapter" and r.exc_info for r in caplog.records)
 
 
 def test_student_adapter_and_mixin_slot_crash_guards(monkeypatch, caplog):
@@ -137,7 +139,7 @@ def test_student_adapter_and_mixin_slot_crash_guards(monkeypatch, caplog):
         monkeypatch.setattr(adapter.student_svc, "get", _boom)
         monkeypatch.setattr(adapter.student_svc, "count", _boom)
         monkeypatch.setattr(adapter.settings_svc, "load_settings", _boom)
-        monkeypatch.setattr("apps.student_management_app.adapters.student_admin_adapter.apply_qt_app_font", _boom)
+        monkeypatch.setattr("core.shared.settings_adapter_mixin.apply_qt_app_font", _boom)
 
         with caplog.at_level(logging.ERROR, logger="smte"):
             res = json.loads(adapter.updateStatus(1, "active"))

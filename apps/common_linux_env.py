@@ -1,5 +1,8 @@
+import logging
 import os
 import sys
+
+logger = logging.getLogger("smte.linux_env")
 
 
 def setup_linux_runtime_env() -> None:
@@ -30,5 +33,5 @@ def setup_linux_runtime_env() -> None:
             try:
                 from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
                 QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Software)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to enable Qt Quick software rendering: %s", exc)

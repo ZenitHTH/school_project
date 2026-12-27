@@ -9,7 +9,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.shared.mock_qt import (
     QObject, Signal, Slot, HAVE_QT,
     NUMERIC_KEYS, _sanitize_for_qml, normalize_file_path,
-    apply_qt_app_font,
+)
+from core.shared.path_validation import (
+    active_db_realpath as _active_db_realpath,
+    validate_input_path as _validate_input_path,
+    validate_output_path as _validate_output_path,
 )
 from core.shared.result_guards import (
     safe_slot_bool,
@@ -46,68 +50,16 @@ class _IsbnWorkerSignals(QObject):
     done = Signal(str, object)
 
 
-def _active_db_realpath(conn: sqlite3.Connection) -> Optional[str]:
-    """Return canonical path of the main file-backed SQLite database, or None if in-memory."""
-    try:
-        for _seq, name, db_file in conn.execute("PRAGMA database_list;").fetchall():
-            if name == "main" and db_file:
-                return os.path.realpath(db_file)
-    except Exception as exc:
-        logger.debug("Failed to resolve active DB realpath: %s", exc)
-    return None
+def _json_result(ok: bool, data: Any = None, error: Optional[str] = None) -> str:
+    return json.dumps({
+        "ok": bool(ok),
+        "error": error,
+        "data": _sanitize_for_qml(data) if data is not None else None,
+    })
 
 
-def _validate_input_path(
-    raw_path: str,
-    allowed_exts: Tuple[str, ...],
-    conn: sqlite3.Connection,
-) -> Tuple[Optional[str], Optional[str]]:
-    """Normalize and validate an input file path (regular file, allowed extension, not active DB)."""
-    clean = normalize_file_path(raw_path)
-    if not clean or "\x00" in clean:
-        return None, "Invalid file path."
-    if os.path.splitext(clean)[1].lower() not in allowed_exts:
-        return None, f"Unsupported file format. Please select {', '.join(allowed_exts)}."
-    if os.path.islink(clean):
-        return None, "Symbolic links are not allowed."
-    real_path = os.path.realpath(clean)
-    if os.path.splitext(real_path)[1].lower() not in allowed_exts:
-        return None, f"Unsupported target file format. Allowed: {', '.join(allowed_exts)}"
-    if not os.path.isfile(real_path):
-        return None, f"File not found: {clean}"
-    active_db = _active_db_realpath(conn)
-    if active_db and real_path == active_db:
-        return None, "Refusing to open the active application database."
-    return real_path, None
-
-
-def _validate_output_path(
-    raw_path: str,
-    allowed_exts: Tuple[str, ...],
-    conn: sqlite3.Connection,
-) -> Tuple[Optional[str], Optional[str], Optional[str]]:
-    """Normalize and validate an output path. Returns (normalized_path, real_path, error)."""
-    clean = normalize_file_path(raw_path)
-    if not clean or "\x00" in clean:
-        return None, None, "Invalid output file path."
-    if not os.path.islink(clean) and not os.path.isdir(clean) and not os.path.splitext(clean)[1] and allowed_exts:
-        clean = f"{clean}{allowed_exts[0]}"
-    if os.path.splitext(clean)[1].lower() not in allowed_exts:
-        return None, None, f"Unsupported output extension. Expected: {', '.join(allowed_exts)}"
-    if os.path.islink(clean):
-        return None, None, "Refusing to write to a symbolic link."
-    real_path = os.path.realpath(clean)
-    if os.path.splitext(real_path)[1].lower() not in allowed_exts:
-        return None, None, "Invalid resolved output extension."
-    if os.path.isdir(real_path):
-        return None, None, "Output path refers to a directory."
-    parent_dir = os.path.dirname(real_path)
-    if not parent_dir or not os.path.isdir(parent_dir):
-        return None, None, f"Output directory does not exist: {os.path.dirname(clean)}"
-    active_db = _active_db_realpath(conn)
-    if active_db and real_path == active_db:
-        return None, None, "Refusing to overwrite the active application database."
-    return clean, real_path, None
+def _json_list(res: Any) -> str:
+    return json.dumps(_sanitize_for_qml(res.data) if res.ok else [])
 
 
 class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
@@ -188,16 +140,16 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
     def importRoster(self, file_path: str, actor: str = "Librarian") -> str:
         """Import or sync student records from .sqlite snapshot or .xlsx roster."""
         clean_path, err = _validate_input_path(
-            file_path, (".sqlite", ".db", ".xlsx", ".xls"), self.conn
+            file_path, (".sqlite", ".db", ".xlsx"), self.conn
         )
         if err or not clean_path:
-            return json.dumps({"ok": False, "error": err or "Invalid file path."})
+            return _json_result(False, None, err or "Invalid file path.")
 
         if clean_path.lower().endswith((".sqlite", ".db")):
             res = apply_sync(clean_path, self.conn)
             if res.ok:
                 self._mark_first_launch_done()
-            return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+            return _json_result(res.ok, res.data, res.error)
         from core.importers.build_db import import_roster
         res = import_roster(clean_path, conn=self.conn)
         if res.ok:
@@ -211,7 +163,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
                 detail=f"Imported roster xlsx: {clean_path}",
                 actor=actor,
             )
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return _json_result(res.ok, res.data, res.error)
 
     def _mark_first_launch_done(self) -> None:
         try:
@@ -303,7 +255,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             barcodes=barcodes,
             copy_count=copy_count,
         )
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return _json_result(res.ok, res.data, res.error)
 
     @Slot(int, str, result=str)
     @Slot(int, int, result=str)
@@ -330,7 +282,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             barcodes=barcodes,
             additional_count=additional_count,
         )
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return _json_result(res.ok, res.data, res.error)
 
     def _attach_book_titles(self, items: list) -> list:
         """Resolve book titles from DB for bare barcode strings or dicts missing title."""
@@ -440,7 +392,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             cur = self.conn.cursor()
             cur.execute("SELECT category_id, name FROM categories ORDER BY category_id;")
             cats = [{"category_id": r[0], "name": r[1]} for r in cur.fetchall()]
-            return json.dumps(cats)
+            return json.dumps(_sanitize_for_qml(cats))
         except Exception as exc:
             logger.exception("Failed to load categories: %s", exc)
             return json.dumps([])
@@ -465,37 +417,28 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
     def checkout(self, student_id: int, barcode: str) -> str:
         """Checkout book copy to student."""
         res = self.loan_svc.checkout(student_id=student_id, barcode=barcode)
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return _json_result(res.ok, res.data, res.error)
 
     @Slot(int, result=str)
     @safe_slot_result(logger_name="smte.librarian")
     def returnBook(self, loan_id: int) -> str:
         """Return book copy."""
         res = self.loan_svc.return_book(loan_id)
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return _json_result(res.ok, res.data, res.error)
 
     @Slot(str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
     def returnByBarcode(self, barcode: str) -> str:
         """Return book copy directly by barcode without loading all active loans."""
-        copy_res = self.catalog_svc.get_copy_by_barcode(barcode)
-        if not copy_res.ok or not copy_res.data:
-            return json.dumps({"ok": False, "error": copy_res.error})
-        row = self.conn.execute(
-            "SELECT loan_id FROM loans WHERE copy_id = ? AND status IN ('active', 'overdue')",
-            (copy_res.data["copy_id"],),
-        ).fetchone()
-        if not row:
-            return json.dumps({"ok": False, "error": "ไม่พบรายการยืมที่ค้างอยู่สำหรับบาร์โค้ดนี้"})
-        res = self.loan_svc.return_book(row[0])
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        res = self.loan_svc.return_by_barcode(barcode, actor="Librarian")
+        return _json_result(res.ok, res.data, res.error)
 
     @Slot(int, result=str)
     @safe_slot_result(logger_name="smte.librarian")
     def renewLoan(self, loan_id: int) -> str:
         """Extend due date."""
         res = self.loan_svc.renew(loan_id)
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return _json_result(res.ok, res.data, res.error)
 
     @Slot(result=str)
     @safe_slot_list(logger_name="smte.librarian")
@@ -537,28 +480,28 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
     def listCategories(self) -> str:
         """List categories."""
         res = self.catalog_svc.list_categories()
-        return json.dumps(res.data if res.ok else [])
+        return _json_list(res)
 
     @Slot(str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
     def addCategory(self, name: str) -> str:
         """Add category."""
         res = self.catalog_svc.add_category(name)
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return _json_result(res.ok, res.data, res.error)
 
     @Slot(int, str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
     def renameCategory(self, category_id: int, new_name: str) -> str:
         """Rename category."""
         res = self.catalog_svc.rename_category(category_id, new_name)
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return _json_result(res.ok, res.data, res.error)
 
     @Slot(int, result=str)
     @safe_slot_list(logger_name="smte.librarian")
     def getBooksInCategory(self, category_id: int) -> str:
         """Get books assigned to a category."""
         res = self.catalog_svc.get_books_in_category(category_id)
-        return json.dumps(res.data if res.ok else [])
+        return _json_list(res)
 
     @Slot(int, str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
@@ -566,7 +509,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         """Delete category with optional book reassignment."""
         reassign_id = int(reassign_to_id_str) if reassign_to_id_str.strip() else None
         res = self.catalog_svc.delete_category(category_id, reassign_id)
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return _json_result(res.ok, res.data, res.error)
 
     @staticmethod
     def _serialize_sync_result(res: Any) -> str:
@@ -602,7 +545,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
     ) -> str:
         """Preview diff for importing students from .xlsx, snapshot.sqlite, or db_transfer bundle."""
         clean_path, err_json = self._validate_sync_path(
-            file_path, (".xlsx", ".xls", ".sqlite", ".db")
+            file_path, (".xlsx", ".sqlite", ".db")
         )
         if err_json or not clean_path:
             return err_json or ""
@@ -628,7 +571,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
     ) -> str:
         """Apply validated student sync (.xlsx or .sqlite) with automatic 10-file rotating backup."""
         clean_path, err_json = self._validate_sync_path(
-            file_path, (".xlsx", ".xls", ".sqlite", ".db")
+            file_path, (".xlsx", ".sqlite", ".db")
         )
         if err_json or not clean_path:
             return err_json or ""
@@ -701,7 +644,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             category_id=cat_id,
             shelf_location=shelf_location or None,
         )
-        return json.dumps({"ok": res.ok, "error": res.error, "data": res.data})
+        return _json_result(res.ok, res.data, res.error)
 
     @Slot(int, result=str)
     @safe_slot_result(logger_name="smte.librarian")
@@ -818,12 +761,6 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         self.chulabookCheckCompleted.emit(payload)
         return payload
 
-    @Slot(str, int)
-    @safe_slot_void(logger_name="smte.librarian")
-    def setAppFont(self, family: str, pixel_size: int) -> None:
-        """Update application-level font family and pixel size."""
-        apply_qt_app_font(family, pixel_size)
-
     @Slot(result=str)
     @safe_slot_dict(logger_name="smte.librarian")
     def getLanServerInfo(self) -> str:
@@ -860,7 +797,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
     def getLanConfig(self) -> str:
         """Return JSON status and configuration of the Librarian LAN server."""
         try:
-            return json.dumps(self._ensure_lan_manager().status_dict())
+            return json.dumps(_sanitize_for_qml(self._ensure_lan_manager().status_dict()))
         except Exception as exc:
             logger.exception("Failed to read LAN config: %s", exc)
             return json.dumps({"ok": False, "error": str(exc)})
@@ -875,7 +812,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             mgr = self._ensure_lan_manager()
             result = mgr.apply_config(enabled, port, discovery_port, token)
             self.lan_server = mgr.lan_server
-            return json.dumps(result)
+            return json.dumps(_sanitize_for_qml(result))
         except Exception as exc:
             logger.exception("Failed to save and apply LAN config: %s", exc)
             return json.dumps({"ok": False, "error": str(exc)})

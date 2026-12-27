@@ -221,9 +221,10 @@ Item {
     }
 
     function executeDialogFetch(rawIsbn) {
+        _awaitingDialogIsbnFetch = true
         btnDialogFetchIsbn.enabled = false
         addBookStatusText.text = "กำลังค้นหา..."
-        _handleDialogIsbnResult(librarianAdmin.fetchIsbnMetadata(rawIsbn))
+        librarianAdmin.fetchIsbnMetadataAsync(rawIsbn)
     }
 
     Timer {
@@ -352,14 +353,27 @@ Item {
                 text: "1"
                 Layout.fillWidth: true
             }
-            Text {
-                id: addBookStatusText
-                objectName: "addBookStatusText"
-                visible: text !== ""
-                color: text.startsWith("✓") ? "#16a34a" : (text.startsWith("⚠️") ? "#d97706" : "#dc2626")
-                font.pixelSize: 12
-                wrapMode: Text.Wrap
+            RowLayout {
                 Layout.fillWidth: true
+                spacing: 8
+                visible: root._awaitingDialogIsbnFetch || addBookStatusText.text !== ""
+                BusyIndicator {
+                    id: dialogIsbnBusyIndicator
+                    objectName: "dialogIsbnBusyIndicator"
+                    running: root._awaitingDialogIsbnFetch
+                    visible: running
+                    Layout.preferredWidth: 20
+                    Layout.preferredHeight: 20
+                }
+                Text {
+                    id: addBookStatusText
+                    objectName: "addBookStatusText"
+                    visible: text !== ""
+                    color: text.startsWith("✓") ? "#16a34a" : (text.startsWith("⚠️") ? "#d97706" : "#dc2626")
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
             }
         }
 

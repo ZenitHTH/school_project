@@ -214,7 +214,6 @@ def test_ui_inventory_search_by_dashless_isbn(lib_ui):
     assert model.property("count") == 1
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: QML calls sync fetchIsbnMetadata instead of fetchIsbnMetadataAsync")
 def test_ui_isbn_views_use_async_lookup():
     from pathlib import Path
 

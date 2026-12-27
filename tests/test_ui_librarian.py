@@ -19,6 +19,7 @@ Coverage:
 import os
 import sys
 import json
+import time
 import pytest
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -1168,6 +1169,10 @@ def test_isbn_autofill_overwrite_and_options(lib_ui, monkeypatch):
     monkeypatch.setattr("core.library.services.isbn_service.fetch_remote_providers", lambda *a, **k: None)
     isbn_input.setProperty("text", "9786167082493")
     barcode_view.fetchIsbnAndAutofill()
+    deadline = time.time() + 2.0
+    while status_msg.property("text") == "กำลังค้นหา..." and time.time() < deadline:
+        lib_ui["app"].processEvents()
+        time.sleep(0.01)
     assert title_input.property("text") == "รวมสูตรคณิต"
     assert author_input.property("text") == "สกายบุ๊กส์"
     assert "cannot fetch data" in status_msg.property("text")
@@ -1215,6 +1220,10 @@ def test_dialog_isbn_autofill_overwrite_and_options(lib_ui, monkeypatch):
     monkeypatch.setattr("core.library.services.isbn_service.fetch_remote_providers", lambda *a, **k: None)
     isbn_input.setProperty("text", "9786167082493")
     dialog_root.fetchDialogIsbnAndAutofill()
+    deadline = time.time() + 2.0
+    while status_text.property("text") == "กำลังค้นหา..." and time.time() < deadline:
+        lib_ui["app"].processEvents()
+        time.sleep(0.01)
     assert title_input.property("text") == "พิมพ์ใหม่ก่อนลอง"
     assert author_input.property("text") == "ผู้แต่งใหม่ก่อนลอง"
     assert "cannot fetch data" in status_text.property("text")

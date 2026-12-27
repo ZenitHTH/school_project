@@ -348,10 +348,11 @@ Rectangle {
     }
 
     function executeIsbnFetch(rawIsbn) {
+        _awaitingIsbnFetch = true
         btnFetchIsbn.enabled = false
         btnExecuteGenerate.enabled = false
         genStatusMessage.text = "กำลังค้นหา..."
-        _handleIsbnLookupResult(librarianAdmin.fetchIsbnMetadata(rawIsbn))
+        librarianAdmin.fetchIsbnMetadataAsync(rawIsbn)
     }
 
     Timer {
@@ -812,16 +813,29 @@ Rectangle {
                             }
                         }
 
-                        Text {
-                            id: genStatusMessage
-                            objectName: "genStatusMessage"
-                            text: ""
-                            font.pixelSize: 12
-                            font.bold: true
-                            wrapMode: Text.Wrap
-                            color: text.indexOf("✗") !== -1 ? "#ef4444" : (text.indexOf("⚠️") !== -1 ? "#d97706" : "#10b981")
-                            visible: text !== ""
+                        RowLayout {
                             Layout.fillWidth: true
+                            spacing: 8
+                            visible: barcodeGenScreen._awaitingIsbnFetch || genStatusMessage.text !== ""
+                            BusyIndicator {
+                                id: isbnBusyIndicator
+                                objectName: "isbnBusyIndicator"
+                                running: barcodeGenScreen._awaitingIsbnFetch
+                                visible: running
+                                Layout.preferredWidth: 20
+                                Layout.preferredHeight: 20
+                            }
+                            Text {
+                                id: genStatusMessage
+                                objectName: "genStatusMessage"
+                                text: ""
+                                font.pixelSize: 12
+                                font.bold: true
+                                wrapMode: Text.Wrap
+                                color: text.indexOf("✗") !== -1 ? "#ef4444" : (text.indexOf("⚠️") !== -1 ? "#d97706" : "#10b981")
+                                visible: text !== ""
+                                Layout.fillWidth: true
+                            }
                         }
                     }
                 }

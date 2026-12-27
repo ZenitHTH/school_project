@@ -69,7 +69,7 @@ Rectangle {
             color: "#f8fafc"
             border.color: "#cbd5e1"
             radius: 10
-            visible: root.selectedStudent === null
+            visible: !root.selectedStudent
 
             ColumnLayout {
                 id: emptyStateContent
@@ -144,7 +144,7 @@ Rectangle {
             color: "#ffffff"
             border.color: "#e2e8f0"
             radius: 10
-            visible: root.selectedStudent !== null
+            visible: !!root.selectedStudent
             Component.onCompleted: Typography.applyToItem(this)
 
             Rectangle {
@@ -232,14 +232,14 @@ Rectangle {
             color: "#334155"
             wrapMode: Text.Wrap
             Layout.fillWidth: true
-            visible: root.selectedStudent !== null
+            visible: !!root.selectedStudent
         }
 
         // Action buttons row
         Flow {
             Layout.fillWidth: true
             spacing: 12
-            visible: root.selectedStudent !== null
+            visible: !!root.selectedStudent
 
             StyledButton {
                 variant: StyledButton.Primary
@@ -248,7 +248,7 @@ Rectangle {
                 text: "🏫 เปลี่ยนห้องเรียน"
                 font.bold: true
                 font.pixelSize: Math.max(13, root.baseFontSize)
-                enabled: root.selectedStudent !== null
+                enabled: !!root.selectedStudent
                 onClicked: root.requestChangeRoom()
             }
 
@@ -259,7 +259,7 @@ Rectangle {
                 text: "📋 เปลี่ยนสถานะ"
                 font.bold: true
                 font.pixelSize: Math.max(13, root.baseFontSize)
-                enabled: root.selectedStudent !== null
+                enabled: !!root.selectedStudent
                 background: Rectangle {
                     implicitWidth: Math.max(140, Math.round(btnStatus.contentItem.implicitWidth + 28))
                     implicitHeight: Math.max(40, Math.round(btnStatus.contentItem.implicitHeight + 14))
@@ -276,7 +276,7 @@ Rectangle {
                 text: "✏️ แก้ไขชื่อ-นามสกุล"
                 font.bold: true
                 font.pixelSize: Math.max(13, root.baseFontSize)
-                enabled: root.selectedStudent !== null
+                enabled: !!root.selectedStudent
                 background: Rectangle {
                     implicitWidth: Math.max(150, Math.round(btnName.contentItem.implicitWidth + 28))
                     implicitHeight: Math.max(40, Math.round(btnName.contentItem.implicitHeight + 14))
@@ -293,7 +293,7 @@ Rectangle {
                 text: "🔢 เปลี่ยนรหัสนักเรียน"
                 font.bold: true
                 font.pixelSize: Math.max(13, root.baseFontSize)
-                enabled: root.selectedStudent !== null
+                enabled: !!root.selectedStudent
                 background: Rectangle {
                     implicitWidth: Math.max(155, Math.round(btnId.contentItem.implicitWidth + 28))
                     implicitHeight: Math.max(40, Math.round(btnId.contentItem.implicitHeight + 14))

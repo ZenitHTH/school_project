@@ -10,6 +10,14 @@ last_synced: b260b0c
 Recent architectural updates, refactorings, and knowledge ingestions are tracked here.
 Older entries (2026-10-01 through 2026-12-03, commit `b260b0c`) are preserved verbatim in [[wiki/logs/archive-2026|2026 Archive]].
 
+## [2026-12-27] fix | Wave 4 QML & Adapter UX Fixes (`614 passed, 1 xfailed`)
+- **Closed 3/3 Wave 4 strict `xfail`s** (27/28 total closed; only deferred `book_transfer_service.replace` remains):
+  - `BarcodeGeneratorView.qml` & `BookActionDialogs.qml`: switched to async `fetchIsbnMetadataAsync` with `BusyIndicator` wired to `onIsbnLookupCompleted`.
+  - `StudentDetailView.qml`: fixed `selectedStudent !== null` → `!root.selectedStudent` / `!!root.selectedStudent` (handles JS `undefined` from Python `None`).
+  - `BulkPromotionView.qml`: dynamic BE source/target year & semester selectors defaulting from `getLatestEnrollmentTerm()`, BE→CE conversion, and red/green `isError` feedback.
+- **Side Fixes**: extracted `core/shared/path_validation.py` (with explicit Thai `.xls` rejection); enforced `_sanitize_for_qml` via `_json_result`/`_json_list` and removed redundant `setAppFont` overrides in both admin adapters; delegated `returnByBarcode` to `loan_svc.return_by_barcode`; added `"graduated"` + dynamic default year in `StudentActionDialogs.qml`; cleaned `settings_adapter_mixin.py` (`@safe_slot_result`); logged exception in `apps/common_linux_env.py`.
+- **Verification**: Full suite **`.venv/bin/pytest tests/ -q --tb=short -rx`** → **`614 passed, 1 xfailed in 60.17s`**.
+
 ## [2026-12-27] fix | Wave 3 LAN Error Surfacing & HMAC Discovery (`611 passed, 4 xfailed`)
 - **Closed 4/4 Wave 3 strict `xfail`s** in `core/network/` and `tests/test_booth_lan.py` (24/28 total closed; `DEFAULT_BOOTH_TOKEN == "123456"` preserved for private Class C LAN):
   - `core/network/config_io.py` *(new)*: shared `parse_valid_port` (1..65535, rejects `bool`), `clean_token`, `load_json_config`, and `save_json_config` (`0o600` on POSIX), reused by `booth_config.py` and `lan_server_config.py`.

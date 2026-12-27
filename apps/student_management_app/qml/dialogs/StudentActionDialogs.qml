@@ -36,6 +36,19 @@ Item {
     property alias diffYearInput: diffYearInput
     property alias diffSemInput: diffSemInput
 
+    function _defaultAcademicYearBe() {
+        if (typeof studentAdmin !== "undefined" && studentAdmin && typeof studentAdmin.getLatestEnrollmentTerm === "function") {
+            try {
+                var term = JSON.parse(studentAdmin.getLatestEnrollmentTerm())
+                if (term && term.academic_year) {
+                    var ce = term.academic_year > 2400 ? (term.academic_year - 543) : term.academic_year
+                    return ce + 543
+                }
+            } catch (e) {}
+        }
+        return (new Date()).getFullYear() + 543
+    }
+
     function openRoomDialog() {
         newRoomInput.text = ""
         roomReasonInput.text = ""
@@ -146,7 +159,7 @@ Item {
                 id: statusCombo
                 objectName: "statusCombo"
                 Layout.fillWidth: true
-                model: ["active", "on_leave", "transferred_out"]
+                model: ["active", "on_leave", "transferred_out", "graduated"]
             }
             Label { text: "เหตุผล:" }
             StyledTextInput {
@@ -327,14 +340,14 @@ Item {
                 Layout.fillWidth: true
                 spacing: 8
                 Text { text: "ปีการศึกษา:" }
-                StyledTextInput { id: diffYearInput; text: "2568"; width: 90 }
+                StyledTextInput { id: diffYearInput; text: root._defaultAcademicYearBe().toString(); width: 90 }
                 Text { text: "ภาคเรียน:" }
                 StyledTextInput { id: diffSemInput; text: "1"; width: 70 }
             }
         }
 
         onAccepted: {
-            var yr = parseInt(diffYearInput.text) || 2568
+            var yr = parseInt(diffYearInput.text) || root._defaultAcademicYearBe()
             if (yr > 2400) yr -= 543
             var sem = parseInt(diffSemInput.text) || 1
             var res = JSON.parse(studentAdmin.applyXlsxDiff(rootWindow.selectedXlsxPath, yr, sem, "Admin"))

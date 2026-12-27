@@ -388,7 +388,6 @@ def test_preview_diff_populates_in_page_preview_card(ui, tmp_path):
 # 5. Detail Screen State
 # ---------------------------------------------------------------------------
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: StudentDetailView.qml uses 'selectedStudent !== null' (Python None becomes undefined, and undefined !== null is True)")
 def test_detail_screen_no_student_selected(ui):
     """When selectedStudent is cleared to None, infoCard must hide."""
     window = ui["window"]
@@ -588,7 +587,6 @@ def test_id_dialog_execution(ui):
     assert st["student_id"] == 9901
 
 
-@pytest.mark.xfail(strict=True, reason="Prod bug: BulkPromotionView.qml hardcodes BE years 2567->2568 instead of CE/dynamic terms")
 def test_bulk_promote_button_execution(ui):
     """Clicking btnPromote must promote active CE 2024 ม.3 student to CE 2025 ม.4."""
     btn = find(ui["window"], "btnPromote")
