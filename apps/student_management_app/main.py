@@ -103,7 +103,6 @@ def _run_gui_mode(conn, adapter: StudentAdminAdapter) -> int:
     app = _create_qt_app()
     engine = QQmlApplicationEngine()
     engine.rootContext().setContextProperty("studentAdmin", adapter)
-    engine.rootContext().setContextProperty("searchStudents", adapter.searchStudents)
     common_dir, qml_file = _resolve_qml_paths()
     engine.addImportPath(common_dir)
     engine.addImportPath(os.path.dirname(common_dir))

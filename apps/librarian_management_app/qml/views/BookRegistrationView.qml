@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../../../common_qml"
+import "../../../common_qml/AdapterHelper.js" as AdapterHelper
 
 Rectangle {
     id: barcodeGenScreen
@@ -74,34 +75,28 @@ Rectangle {
         genCategoryModel.clear()
         genCategoryModel.append({ "category_id": 0, "name": "-- ไม่ระบุหมวดหมู่ --" })
         categoryListModel.clear()
-        try {
-            var raw = librarianAdmin.listCategories()
-            var cats = JSON.parse(raw)
-            var newIndex = 0
-            for (var i = 0; i < cats.length; i++) {
-                genCategoryModel.append(cats[i])
-                categoryListModel.append({
-                    "category_id": cats[i].category_id,
-                    "name": cats[i].name
-                })
-                if (cats[i].category_id === prevCatId) {
-                    newIndex = i + 1
-                }
+        var cats = AdapterHelper.safeParseJson(librarianAdmin.listCategories(), [], "BookRegistrationView.reloadCategories")
+        var newIndex = 0
+        for (var i = 0; i < cats.length; i++) {
+            genCategoryModel.append(cats[i])
+            categoryListModel.append({
+                "category_id": cats[i].category_id,
+                "name": cats[i].name
+            })
+            if (cats[i].category_id === prevCatId) {
+                newIndex = i + 1
             }
-            genCategoryCombo.currentIndex = newIndex
-        } catch (e) {}
+        }
+        genCategoryCombo.currentIndex = newIndex
     }
 
     function loadInventoryGrid(query) {
         inventoryBooksModel.clear()
-        try {
-            var q = (typeof query === "string") ? query : (inventorySearchInput ? inventorySearchInput.text : "")
-            var raw = librarianAdmin.searchBooks(q, 0)
-            var books = JSON.parse(raw)
-            for (var i = 0; i < books.length; i++) {
-                inventoryBooksModel.append(books[i])
-            }
-        } catch (e) {}
+        var q = (typeof query === "string") ? query : (inventorySearchInput ? inventorySearchInput.text : "")
+        var books = AdapterHelper.safeParseJson(librarianAdmin.searchBooks(q, 0), [], "BookRegistrationView.loadInventoryGrid")
+        for (var i = 0; i < books.length; i++) {
+            inventoryBooksModel.append(books[i])
+        }
     }
 
     function initGeneratorPage() {
@@ -152,22 +147,20 @@ Rectangle {
 
         genExistingBooksModel.clear()
         var selIdx = 0
-        try {
-            var books = JSON.parse(librarianAdmin.searchBooks("", 0))
-            for (var i = 0; i < books.length; i++) {
-                var b = books[i]
-                genExistingBooksModel.append({
-                    "book_id": b.book_id,
-                    "title": b.title,
-                    "author": b.author || "",
-                    "total_copies": b.total_copies,
-                    "display": b.title + " (มีอยู่ " + b.total_copies + " เล่ม)"
-                })
-                if (b.book_id === prevId) {
-                    selIdx = i
-                }
+        var books = AdapterHelper.safeParseJson(librarianAdmin.searchBooks("", 0), [], "BookRegistrationView.loadBooksForExistingSelector")
+        for (var i = 0; i < books.length; i++) {
+            var b = books[i]
+            genExistingBooksModel.append({
+                "book_id": b.book_id,
+                "title": b.title,
+                "author": b.author || "",
+                "total_copies": b.total_copies,
+                "display": b.title + " (มีอยู่ " + b.total_copies + " เล่ม)"
+            })
+            if (b.book_id === prevId) {
+                selIdx = i
             }
-        } catch (e) {}
+        }
         if (genExistingBooksModel.count > 0) {
             genExistingBookCombo.currentIndex = selIdx
             var cur = genExistingBooksModel.get(selIdx)
@@ -239,29 +232,27 @@ Rectangle {
         if (bookId === _lastPreviewBookId && count === _lastPreviewCount) {
             return
         }
-        try {
-            if (_cachedPreviewBookId !== bookId) {
-                var res = JSON.parse(librarianAdmin.previewBarcodes(bookId, 1))
-                if (!res.ok || !res.barcodes || res.barcodes.length === 0) return
-                _cachedPreviewBookId = bookId
-                _cachedTargetBookId = res.target_book_id
-                var parts = String(res.barcodes[0]).split("-")
-                _cachedStartSeq = parts.length >= 3 ? (parseInt(parts[parts.length - 1], 10) || 1) : 1
+        if (_cachedPreviewBookId !== bookId) {
+            var res = AdapterHelper.safeParseJson(librarianAdmin.previewBarcodes(bookId, 1), null, "BookRegistrationView.previewBarcodesForBook")
+            if (!res || !res.ok || !res.barcodes || res.barcodes.length === 0) return
+            _cachedPreviewBookId = bookId
+            _cachedTargetBookId = res.target_book_id
+            var parts = String(res.barcodes[0]).split("-")
+            _cachedStartSeq = parts.length >= 3 ? (parseInt(parts[parts.length - 1], 10) || 1) : 1
+        }
+        if (count <= 4) {
+            var bcs = []
+            for (var i = 0; i < count; i++) {
+                bcs.push(_formatBarcode(_cachedTargetBookId, _cachedStartSeq + i))
             }
-            if (count <= 4) {
-                var bcs = []
-                for (var i = 0; i < count; i++) {
-                    bcs.push(_formatBarcode(_cachedTargetBookId, _cachedStartSeq + i))
-                }
-                incomingBarcodePreviewText.text = bcs.join(", ")
-            } else {
-                var firstBc = _formatBarcode(_cachedTargetBookId, _cachedStartSeq)
-                var lastBc = _formatBarcode(_cachedTargetBookId, _cachedStartSeq + count - 1)
-                incomingBarcodePreviewText.text = firstBc + " ... " + lastBc + " (รวม " + count + " เล่ม)"
-            }
-            _lastPreviewBookId = bookId
-            _lastPreviewCount = count
-        } catch (e) {}
+            incomingBarcodePreviewText.text = bcs.join(", ")
+        } else {
+            var firstBc = _formatBarcode(_cachedTargetBookId, _cachedStartSeq)
+            var lastBc = _formatBarcode(_cachedTargetBookId, _cachedStartSeq + count - 1)
+            incomingBarcodePreviewText.text = firstBc + " ... " + lastBc + " (รวม " + count + " เล่ม)"
+        }
+        _lastPreviewBookId = bookId
+        _lastPreviewCount = count
     }
 
     function checkIsbnDuplicate(rawIsbn) {
@@ -272,21 +263,19 @@ Rectangle {
             updateGenPreview()
             return
         }
-        try {
-            var res = JSON.parse(librarianAdmin.checkBookByIsbn(rawIsbn.trim()))
-            if (res.ok && res.exists && res.book) {
-                duplicateBook = res.book
-                _cachedPreviewBookId = -1
-                _lastPreviewBookId = -1
-                genStatusMessage.text = "⚠️ พบหนังสือเดิมในระบบ: '" + res.book.title + "' (มีอยู่แล้ว " + res.book.total_copies + " เล่ม) - จะเป็นการเพิ่มเล่มใหม่"
-                if (!genBookTitle.text.trim() && res.book.title) genBookTitle.text = res.book.title
-                if (!genBookAuthor.text.trim() && res.book.author) genBookAuthor.text = res.book.author
-            } else {
-                duplicateBook = null
-                _lastPreviewBookId = -1
-                if (genStatusMessage.text.indexOf("⚠️ พบหนังสือเดิมในระบบ") !== -1) genStatusMessage.text = ""
-            }
-        } catch (e) {}
+        var res = AdapterHelper.safeParseJson(librarianAdmin.checkBookByIsbn(rawIsbn.trim()), null, "BookRegistrationView.checkIsbnDuplicate")
+        if (res && res.ok && res.exists && res.book) {
+            duplicateBook = res.book
+            _cachedPreviewBookId = -1
+            _lastPreviewBookId = -1
+            genStatusMessage.text = "⚠️ พบหนังสือเดิมในระบบ: '" + res.book.title + "' (มีอยู่แล้ว " + res.book.total_copies + " เล่ม) - จะเป็นการเพิ่มเล่มใหม่"
+            if (!genBookTitle.text.trim() && res.book.title) genBookTitle.text = res.book.title
+            if (!genBookAuthor.text.trim() && res.book.author) genBookAuthor.text = res.book.author
+        } else {
+            duplicateBook = null
+            _lastPreviewBookId = -1
+            if (genStatusMessage.text.indexOf("⚠️ พบหนังสือเดิมในระบบ") !== -1) genStatusMessage.text = ""
+        }
         updateGenPreview()
     }
 
@@ -394,16 +383,14 @@ Rectangle {
 
     function findExistingBookCandidate(isbn, title) {
         if (duplicateBook) return duplicateBook
-        try {
-            var q = isbn ? isbn : title
-            var found = JSON.parse(librarianAdmin.searchBooks(q, 0))
-            var norm = isbn ? isbn.replace(/[-\s]/g, "").toUpperCase() : ""
-            for (var i = 0; i < found.length; i++) {
-                var cIsbn = (found[i].isbn || "").replace(/[-\s]/g, "").toUpperCase()
-                var match = norm ? (cIsbn === norm) : (found[i].title && found[i].title.trim() === title)
-                if (match) return found[i]
-            }
-        } catch (e) {}
+        var q = isbn ? isbn : title
+        var found = AdapterHelper.safeParseJson(librarianAdmin.searchBooks(q, 0), [], "BookRegistrationView.findExistingBookCandidate")
+        var norm = isbn ? isbn.replace(/[-\s]/g, "").toUpperCase() : ""
+        for (var i = 0; i < found.length; i++) {
+            var cIsbn = (found[i].isbn || "").replace(/[-\s]/g, "").toUpperCase()
+            var match = norm ? (cIsbn === norm) : (found[i].title && found[i].title.trim() === title)
+            if (match) return found[i]
+        }
         return null
     }
 

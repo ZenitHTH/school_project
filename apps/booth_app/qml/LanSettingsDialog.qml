@@ -23,46 +23,46 @@ StyledDialog {
         width: parent.width
         spacing: 10
 
-        Text {
-            text: "IP / Host ของเครื่องบรรณารักษ์"
-            font.pixelSize: 13
-            color: "#334155"
-        }
-        StyledTextInput {
-            id: lanHostInput
-            objectName: "lanHostInput"
-            Layout.fillWidth: true
-            placeholderText: "เช่น 192.168.1.10"
-            horizontalAlignment: TextInput.AlignLeft
-            verticalAlignment: TextInput.AlignVCenter
-        }
-
-        Text {
-            text: "พอร์ต (Port)"
-            font.pixelSize: 13
-            color: "#334155"
-        }
-        StyledTextInput {
-            id: lanPortInput
-            objectName: "lanPortInput"
-            Layout.fillWidth: true
-            placeholderText: "8765"
-            horizontalAlignment: TextInput.AlignLeft
-            verticalAlignment: TextInput.AlignVCenter
+        LabeledField {
+            labelText: "IP / Host ของเครื่องบรรณารักษ์"
+            labelColor: "#334155"
+            labelBold: false
+            StyledTextInput {
+                id: lanHostInput
+                objectName: "lanHostInput"
+                Layout.fillWidth: true
+                placeholderText: "เช่น 192.168.1.10"
+                horizontalAlignment: TextInput.AlignLeft
+                verticalAlignment: TextInput.AlignVCenter
+            }
         }
 
-        Text {
-            text: "รหัสเชื่อมต่อ (Token)"
-            font.pixelSize: 13
-            color: "#334155"
+        LabeledField {
+            labelText: "พอร์ต (Port)"
+            labelColor: "#334155"
+            labelBold: false
+            StyledTextInput {
+                id: lanPortInput
+                objectName: "lanPortInput"
+                Layout.fillWidth: true
+                placeholderText: "8765"
+                horizontalAlignment: TextInput.AlignLeft
+                verticalAlignment: TextInput.AlignVCenter
+            }
         }
-        StyledTextInput {
-            id: lanTokenInput
-            objectName: "lanTokenInput"
-            Layout.fillWidth: true
-            placeholderText: "เว้นว่างเพื่อใช้ค่าเดิม (ค่าเริ่มต้น 123456)"
-            horizontalAlignment: TextInput.AlignLeft
-            verticalAlignment: TextInput.AlignVCenter
+
+        LabeledField {
+            labelText: "รหัสเชื่อมต่อ (Token)"
+            labelColor: "#334155"
+            labelBold: false
+            StyledTextInput {
+                id: lanTokenInput
+                objectName: "lanTokenInput"
+                Layout.fillWidth: true
+                placeholderText: "เว้นว่างเพื่อใช้ค่าเดิม (ค่าเริ่มต้น 123456)"
+                horizontalAlignment: TextInput.AlignLeft
+                verticalAlignment: TextInput.AlignVCenter
+            }
         }
 
         StyledButton {

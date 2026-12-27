@@ -133,22 +133,22 @@ def test_barcode_preview_matches_actual_created_barcode(services):
 
 def test_qml_condition_double_scan_decision_logic(services):
     """
-    Verify BarcodeGeneratorView.qml decision logic & adapter behavior:
+    Verify BookRegistrationView.qml decision logic & adapter behavior:
     When an existing book is detected, adding copies must increment the existing
     book's copy count rather than creating a duplicate book row.
     """
     adapter = services["adapter"]
 
     # 1. Verify QML source contains the corrected routing logic
-    qml_file = "apps/librarian_management_app/qml/views/BarcodeGeneratorView.qml"
+    qml_file = "apps/librarian_management_app/qml/views/BookRegistrationView.qml"
     with open(qml_file, "r", encoding="utf-8") as f:
         qml_src = f.read()
 
     assert "existingBook.total_copies < count" not in qml_src, (
-        "Flawed condition 'existingBook.total_copies < count' still present in BarcodeGeneratorView.qml"
+        "Flawed condition 'existingBook.total_copies < count' still present in BookRegistrationView.qml"
     )
     assert "if (existingBook)" in qml_src, (
-        "Expected 'if (existingBook)' branch in BarcodeGeneratorView.qml"
+        "Expected 'if (existingBook)' branch in BookRegistrationView.qml"
     )
 
     # 2. Assert real adapter behavior on double scan / copy increment

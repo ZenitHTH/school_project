@@ -261,8 +261,8 @@ ApplicationWindow {
                 title: "ประวัติกิจกรรมห้องสมุด (Audit Log)"
             }
 
-            // 6. Barcode Generator & Grouping View (Adding Book)
-            BarcodeGeneratorView {
+            // 6. Book Registration & Category View (Adding Book)
+            BookRegistrationView {
                 id: barcodeGenView
                 onBackToCatalogRequested: stackLayout.currentIndex = 0
                 onBookSaved: {
@@ -296,7 +296,7 @@ ApplicationWindow {
             }
 
             // 7. Dedicated Barcode Printout Generator View (Barcode Book)
-            CategoryManagementView {
+            BarcodePrintStudioView {
                 id: categoryView
                 onAddCopiesRequested: function(bookId, title) {
                     bookDialogs.openAddCopiesDialog(bookId, title)
@@ -327,9 +327,10 @@ ApplicationWindow {
     }
 
     // Setup Wizard Dialogs
-    FileDialog {
+    AppFileDialog {
         id: firstLaunchFileDialog
         objectName: "firstLaunchFileDialog"
+        defaultSuffix: "sqlite"
         title: "เลือกไฟล์ข้อมูลนักเรียน (.sqlite Snapshot หรือ .xlsx Excel)"
         nameFilters: ["Student Data (*.sqlite *.xlsx *.xls *.db)", "All files (*)"]
         onAccepted: {

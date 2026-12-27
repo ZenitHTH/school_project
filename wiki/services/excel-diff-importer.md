@@ -12,7 +12,7 @@ tests:
   - tests/test_xlsx_diff_importer.py
   - tests/test_security_rce.py
   - tests/test_repositories.py
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # Excel Roster Parser, Snapshot Extractor & Diff Importer (`core/importers/`)
@@ -87,8 +87,8 @@ Consumes `roster_parser.{clean,clean_national_id,col,normalize_date,to_int}`. `e
    - Students in `active_ids` remain `"active"` unless a `transfers_out` or `leave_of_absence` record has an ISO date strictly after `term_start` (`"transferred_out"` wins ties).
    - Students absent from `active_ids` resolve to `"transferred_out"` over `"on_leave"` unless max ISO `leave_date > max transfer_date`.
 
-### 5.2 `core/importers/build_db.py`
-- Serves as a **re-export facade** (`__all__`) for symbols from `roster_parser`, `aux_sheet_parser`, and `snapshot_extractor`, plus legacy `parse_*` helpers (`parse_grade_sheet`, `parse_transfers_out`, `parse_transfers_in`, `parse_room_changes`, `parse_leave`, `parse_retentions_69`, `parse_retentions_68`, `parse_repeat_room`).
+### 5.2 `core/importers/build_db.py` (159L)
+- Serves as a **re-export facade** (`__all__`) for core `roster_parser` / `snapshot_extractor` symbols plus `parse_grade_sheet` (retained for rollback test coverage in `tests/test_importers.py:128`). The 7 dead legacy `parse_*` helpers (`parse_transfers_out`, `parse_transfers_in`, `parse_room_changes`, `parse_leave`, `parse_retentions_69`, `parse_retentions_68`, `parse_repeat_room`) and `_insert_aux` were removed in Wave 5.
 - **`import_roster(xlsx_path, conn=None, db_path=None) -> Result`**:
   - Opens workbook `read_only=True, data_only=True`.
   - Sets `PRAGMA foreign_keys = OFF`, runs `with conn:` wiping 7 tables (`retentions`, `leave_of_absence`, `transfers_in`, `transfers_out`, `room_changes`, `enrollments`, `students`), runs `extract_workbook_snapshot` (with a monkeypatch guard if `parse_grade_sheet` is replaced), writes all rows via `_write_snapshot`, attaches anomaly warnings, and restores `PRAGMA foreign_keys = ON` + `wb.close()` in `finally`.
@@ -123,12 +123,10 @@ Inside `with conn:` with CE `academic_year` normalization:
 ---
 
 ## 7. Known Caveats / Code Drift
-- **Hardcoded retention sheet years**: `aux_sheet_parser.extract_all_aux_sheets` hardcodes `"รายชื่อไม่ได้เลื่อนชั้นปี69"` → CE `2026` and `"รายชื่อไม่ได้เลื่อนชั้นปี68"` → CE `2025` (new annual sheets require code updates).
-- **`_apply_name_updates` audit gap**: `xlsx_diff_importer._apply_name_updates` overwrites student name columns in `students` without inserting an audit row into `student_name_changes` (only the bulk `xlsx_diff_import` entry appears in `activity_log`).
 - **Missing-student policy in diff importer**: `calculate_xlsx_diff` reports `missing_students`, but `apply_xlsx_diff` does not change their status.
 - **No internal validator/aux parsing in `xlsx_diff_importer`**: callers must run `xlsx_validator.validate_xlsx_structure` themselves, and auxiliary sheets (`ย้ายออก`, `ย้ายเข้า`, `ย้ายห้อง`, `รายชื่อพักการเรียน`, retentions) are ignored by the diff flow (use unified sync for full aux ingestion).
 - **Thai term-start heuristic**: `snapshot_extractor._apply_status_precedence` assumes fixed term start dates (`May 1` for sem 1, `Nov 1` for sem 2).
-- **Legacy `parse_*` helpers**: `build_db.parse_transfers_*`, `parse_room_changes`, `parse_leave`, `parse_retentions_*`, and `parse_repeat_room` have no production callers.
+- *(Resolved in Wave 2b / Wave 5: `aux_sheet_parser.py` parses retention sheet years dynamically via regex; `xlsx_diff_importer._apply_name_updates` logs real name diffs into `student_name_changes`; 7 dead `parse_*` helpers removed from `build_db.py`.)*
 
 ## Related Pages
 - [[wiki/index|Wiki Index]]

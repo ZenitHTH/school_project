@@ -105,8 +105,8 @@ def test_settings_font_family_combo_alignment(qapp):
 
 
 def test_barcode_generator_inputs_and_combo_alignment(qapp):
-    """Verify BarcodeGeneratorView inputs and genCategoryCombo alignments and padding."""
-    engine, root = _load_view("apps/librarian_management_app/qml/views/BarcodeGeneratorView.qml")
+    """Verify BookRegistrationView inputs and genCategoryCombo alignments and padding."""
+    engine, root = _load_view("apps/librarian_management_app/qml/views/BookRegistrationView.qml")
     field_names = ["genBookTitle", "genBookAuthor", "genBookIsbn", "genShelfLocation", "genCopyCountInput"]
 
     for name in field_names:

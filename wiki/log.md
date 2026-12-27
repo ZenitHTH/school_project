@@ -2,13 +2,20 @@
 owners:
   - wiki/log.md
   - wiki/logs/archive-2026.md
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # Wiki Revision Log
 
 Recent architectural updates, refactorings, and knowledge ingestions are tracked here.
 Older entries (2026-10-01 through 2026-12-03, commit `b260b0c`) are preserved verbatim in [[wiki/logs/archive-2026|2026 Archive]].
+
+## [2026-12-27] refactor | Wave 4.5 Shared QML Components & Wave 5 Clean Code (pytest count pending)
+- **Wave 4.5 (`apps/common_qml/`)**: Added `StatusBadge.qml`, `SurfaceCard.qml`, `LabeledField.qml`, `EmptyStateView.qml`, `AppFileDialog.qml`, and `AdapterHelper.js` (`getActiveAdapter`, `safeParseJson`); registered in `qmldir` and `tests/test_qml_loads.py`. Eliminated all 20 empty `catch (e) {}` blocks in QML. Adopted across `SettingsView`, `SystemLogPanel`, `SettingsLanClientCard`, `StudentDetailView`, `LanSettingsDialog`, and both admin `Main.qml` files.
+- **Wave 5 QML Renames & Dead Code**: Renamed `BarcodeGeneratorView.qml` → `BookRegistrationView.qml` and `CategoryManagementView.qml` → `BarcodePrintStudioView.qml` (preserving internal `objectName`s); removed unused `BundledFonts.qml`.
+- **Wave 5 Data & Migrations**: Added idempotent `data/migrations/0012_isbn_cache.sql` (12 migrations total); split `data/repositories/book_repo.py` into `_book_categories.py`, `_book_copies.py`, `_book_queries.py` (100% `__all__` re-exports); removed dead `searchStudents` context prop in `apps/student_management_app/main.py` (`_parse_port` retained — used by tests & `lan_manager.py`).
+- **Wave 5 Library, Adapters & Shared**: Split `isbn_providers.py` into `isbn_http.py`, `isbn_parsers.py`, `isbn_providers.py` (100% re-exports); reused shared A4/title constants from `label_service.py` in `label_qt_renderer.py`; split `LibrarianAdminAdapter` into `adapter_helpers.py`, `catalog_mixin.py`, `circulation_mixin.py`, `lan_config_mixin.py` (100% `@Slot`/`@Signal` parity); added `core/shared/qt_compat.py` with `mock_qt.py` kept as re-export shim; removed 7 dead `parse_*` functions from `core/importers/build_db.py` (`parse_grade_sheet` retained for rollback test coverage).
+- **Verification**: Full suite **`.venv/bin/pytest tests/ -q --tb=short -rx`** → **`613 passed, 1 xfailed in 60.11s`** (down 1 test after removing dead `BundledFonts.qml` test). Only deferred `book_transfer_service.replace` remains `xfailed`.
 
 ## [2026-12-27] fix | Wave 4 QML & Adapter UX Fixes (`614 passed, 1 xfailed`)
 - **Closed 3/3 Wave 4 strict `xfail`s** (27/28 total closed; only deferred `book_transfer_service.replace` remains):

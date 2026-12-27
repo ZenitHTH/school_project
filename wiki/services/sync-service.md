@@ -13,7 +13,7 @@ tests:
   - tests/test_sync_edge_cases.py
   - tests/test_db_transfer_core.py
   - tests/test_security_rce.py
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # Air-Gapped Sync, Unified Student Sync & Snapshot Architecture
@@ -48,7 +48,7 @@ flowchart TD
 
 ### 2.1 Source Validation & Loading (`core/student/services/student_sync_loader.py`)
 - **`validate_sync_source_path(conn, file_path) -> Result[str, str]`** (`@catch_result`):
-  - Normalizes `file://` URIs via `core.shared.mock_qt.normalize_file_path`.
+  - Normalizes `file://` URIs via `core.shared.qt_compat.normalize_file_path` (re-exported via `core.shared.mock_qt`).
   - Rejects null bytes (`\x00`), legacy `.xls` (Thai error instructing re-save as `.xlsx`), extensions outside `(.xlsx, .sqlite, .db)`, symlinks (`os.path.islink`), missing files, and syncing from the active `main` DB path (`main_db_path(conn)` via `PRAGMA database_list`).
 - **`load_sync_source(conn, file_path) -> Result[Dict[str, Any], str]`**:
   - **`school_xlsx`**: calls `xlsx_validator.validate_xlsx_structure`, opens read-only via `openpyxl`, calls `extract_workbook_snapshot` (imported from `core.importers.build_db` re-export; see [[wiki/services/excel-diff-importer|Excel Roster Parser & Diff Importer]]), normalizes `academic_year` to CE (`normalize_year_ce`: `year - 543` if `> 2400`), keeps anomaly `warnings` and 5 auxiliary tables.

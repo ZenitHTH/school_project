@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../../../common_qml/Typography.js" as Typography
+import "../../../common_qml/AdapterHelper.js" as AdapterHelper
 import "../../../common_qml"
 
 Rectangle {
@@ -26,15 +27,13 @@ Rectangle {
         var ceYear = (new Date()).getFullYear()
         var sem = 1
         if (typeof studentAdmin !== "undefined" && studentAdmin && typeof studentAdmin.getLatestEnrollmentTerm === "function") {
-            try {
-                var term = JSON.parse(studentAdmin.getLatestEnrollmentTerm())
-                if (term && term.academic_year) {
-                    ceYear = term.academic_year > 2400 ? (term.academic_year - 543) : term.academic_year
-                }
-                if (term && (term.semester === 1 || term.semester === 2)) {
-                    sem = term.semester
-                }
-            } catch (e) {}
+            var term = AdapterHelper.safeParseJson(studentAdmin.getLatestEnrollmentTerm(), null, "BulkPromotionView._loadDefaultTerms")
+            if (term && term.academic_year) {
+                ceYear = term.academic_year > 2400 ? (term.academic_year - 543) : term.academic_year
+            }
+            if (term && (term.semester === 1 || term.semester === 2)) {
+                sem = term.semester
+            }
         }
         var beYear = ceYear + 543
         sourceYearInput.text = beYear.toString()

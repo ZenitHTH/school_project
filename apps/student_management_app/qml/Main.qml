@@ -295,9 +295,10 @@ ApplicationWindow {
         }
     }
 
-    FileDialog {
+    AppFileDialog {
         id: firstLaunchFileDialog
         objectName: "firstLaunchFileDialog"
+        defaultSuffix: "xlsx"
         title: "เลือกไฟล์บัญชีรายชื่อนักเรียน (.xlsx)"
         nameFilters: ["Excel files (*.xlsx *.xls)", "All files (*)"]
         onAccepted: {
@@ -331,8 +332,9 @@ ApplicationWindow {
         }
     }
 
-    FileDialog {
+    AppFileDialog {
         id: excelFileDialog
+        defaultSuffix: "xlsx"
         title: "เลือกไฟล์บัญชีรายชื่อนักเรียน (.xlsx)"
         nameFilters: ["Excel files (*.xlsx *.xls)", "All files (*)"]
         onAccepted: {

@@ -77,7 +77,7 @@ def test_apply_migrations_auto_backup(tmp_path):
     conn = get_connection(str(db_file), pin="123456")
     try:
         applied = apply_migrations(conn, db_path=str(db_file))
-        assert applied == 11
+        assert applied == 12
 
         backups_dir = db_file.parent / "backups"
         assert backups_dir.exists()

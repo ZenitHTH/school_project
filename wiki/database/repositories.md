@@ -5,6 +5,9 @@ owners:
   - data/paths.py
   - data/repositories/__init__.py
   - data/repositories/book_repo.py
+  - data/repositories/_book_categories.py
+  - data/repositories/_book_copies.py
+  - data/repositories/_book_queries.py
   - data/repositories/enrollment_repo.py
   - data/repositories/fine_repo.py
   - data/repositories/loan_repo.py
@@ -23,7 +26,7 @@ tests:
   - tests/test_file_locations.py
   - tests/test_search_algorithm.py
   - tests/test_barcode_and_disposed.py
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # Repositories & Data Layer
@@ -59,7 +62,7 @@ All repository modules except `log_repo.py` import `record_activity` from `core/
 |---|---|---|
 | `student_repo.py` | `search_students`, `count_students`, `get_student_status`, `student_exists`, `get_student`, `update_status`, `change_student_id`, `update_name`, `get_student_history` | Search excludes `national_id`; digits → suffix `LIKE`; `<3` chars → `full_name LIKE`; `>=3` chars → `students_fts` trigram join (`fts.rank ASC`). `update_status` appends `leave_of_absence` / `transfers_out` / `transfers_in` or updates `expected_return_date`. `change_student_id` relies on FK `ON UPDATE CASCADE` (migration `0003`) and inserts `student_id_changes`. `update_name` recomputes `full_name` and logs `student_name_changes`. |
 | `enrollment_repo.py` | `get_current_enrollment`, `change_classroom`, `enroll_next_period`, `get_class_roster`, `get_class_statistics` | Latest enrollment ordered by `(academic_year DESC, semester DESC, id DESC)`. `change_classroom` updates `enrollments.room` and inserts `room_changes`. `get_class_statistics` reads `v_class_statistics` (active students only as of migration `0011`). |
-| `book_repo.py` | Categories: `list_categories`, `add_category`, `rename_category`, `get_books_by_category`, `delete_category`. Books: `get_active_book_by_isbn`, `add_book`, `update_book`, `retire_book`, `get_book`, `search_books`, `list_books_with_barcodes`. Copies: `add_copies`, `get_book_copy_breakdown`, `remove_excess_copies`, `mark_copy`, `get_available_copy`, `get_copy_by_barcode`, `get_copies_for_book`, `count_copies_ever`, `insert_copy` *(unused in prod)*. | `add_book` validates normalized ISBN uniqueness against active books. `retire_book` hard-deletes book + copies + status logs (rewinding `sqlite_sequence` via allowlist `_ALLOWED_SEQUENCE_TARGETS`) when no loans/reservations exist; otherwise soft-deletes (`active=0`, marks copies `retired`, logs `book_copy_status_log`). `search_books` uses `books_fts` trigram `UNION` normalized ISBN/barcode expressions (indexed in `0010`). `add_copies`/`remove_excess_copies`/`insert_copy` keep `books.total_copies` in sync. `mark_copy` logs `book_copy_status_log`. `get_copy_by_barcode` tries exact → case/dash-insensitive → ISBN fallback. `list_books_with_barcodes` excludes `retired` and `disposed` copies (limit 500 books). |
+| `book_repo.py` *(facade, 251L)* + `_book_categories.py` (54L), `_book_copies.py` (289L), `_book_queries.py` (105L) | Categories (`_book_categories`): `list_categories`, `add_category`, `rename_category`, `get_books_by_category`, `delete_category`. Books (`book_repo`): `get_active_book_by_isbn`, `add_book`, `update_book`, `retire_book`. Queries (`_book_queries`): `get_book`, `search_books`, `list_books_with_barcodes`. Copies (`_book_copies`): `add_copies`, `get_book_copy_breakdown`, `remove_excess_copies`, `mark_copy`, `get_available_copy`, `get_copy_by_barcode`, `get_copies_for_book`, `count_copies_ever`, `insert_copy` *(unused in prod)*. | Re-exports 100% of public symbols + `_rewind_sequence`/`_rewind_catalog_sequences` via `__all__` in `book_repo.py`. `add_book` and `update_book` validate normalized ISBN uniqueness against active books (`update_book` excludes self `book_id` and syncs legacy `books.category`). `retire_book` hard-deletes zero-history entries (rewinding `sqlite_sequence` via allowlist) or soft-deletes (`active=0`, marks copies `retired`). `search_books` uses `books_fts` trigram `UNION` normalized ISBN/barcode expressions (`0010`). `get_copy_by_barcode` tries exact → case/dash-insensitive → ISBN fallback (`AND b.active = 1`). `list_books_with_barcodes` excludes `retired` and `disposed` copies (limit 500 books). Shared `escape_like()` lives in `_sql_utils.py`. |
 | `loan_repo.py` | `create_loan`, `return_loan`, `renew_loan`, `get_renewal_count`, `get_loan`, `get_active_loans_count`, `get_active_loans`, `get_overdue_loans`, `get_student_loan_history`, `get_book_copy_loan_history` | `create_loan` sets copy status to `on_loan`; `return_loan` sets loan `returned` + `returned_at` and copy `available`. `get_renewal_count` counts `activity_log` rows where `action='loan.renew'`. `get_active_loans` / `get_active_loans_count` include `('active', 'overdue')`; `get_overdue_loans` filters `status='active' AND due_at < ?`. |
 | `reservation_repo.py` | `create_reservation`, `cancel_reservation`, `promote_next_reservation`, `fulfill_reservation`, `has_waiting_reservation`, `get_ready_reservation_id`, `list_reservations` | `promote_next_reservation` promotes oldest `waiting` reservation by `(reserved_at ASC, reservation_id ASC)` to `ready`. `has_waiting_reservation` checks `status IN ('waiting', 'ready')`. |
 | `fine_repo.py` | `create_fine`, `record_payment`, `get_unpaid_fines_total`, `list_fines` | `create_fine` initializes `paid=0`; `record_payment` sets `paid=1, paid_at=?`. `get_unpaid_fines_total` joins `fines` → `loans` where `paid=0`. |
@@ -101,13 +104,8 @@ The following public functions in `data/` and `core/shared/` have no production 
 ---
 
 ## Known Caveats / Code Drift
-- **`book_repo.update_book`** does not call `_validate_new_isbn` (unlike `add_book`) and does not update the legacy textual `books.category` column (unlike `rename_category` / `delete_category`).
-- **`book_repo.get_copy_by_barcode`** ISBN fallback does not filter `b.active = 1`.
-- **`book_repo.mark_copy`** docstring omits `'disposed'`, though migration `0008` and `CatalogService` support it.
-- **`book_transfer_service.py`** imports private helper `book_repo._normalize_isbn` directly across layers.
-- **`student_repo.change_student_id`** does not verify `old_id` exists before inserting into `student_id_changes`; `student_repo.update_status` has an unused local `now_iso`.
-- **`loan_repo.get_renewal_count`** passes integer `loan_id` against `activity_log.entity_id` (`TEXT`); works due to SQLite column affinity, though `log_repo.get_activity_logs` explicitly casts `str(entity_id)`.
 - **`data.migrate.apply_migrations`** wraps `conn.executescript()` in `with conn:`, though SQLite's `executescript()` implicitly commits any pending transaction before running.
+- *(Resolved in Wave 1 / Wave 5: `book_repo.update_book` validates ISBN uniqueness & syncs legacy `books.category`; `get_copy_by_barcode` filters `b.active = 1`; `mark_copy` docstring mentions `'disposed'`; `book_transfer_service.py` uses public `isbn_providers.normalize_isbn`; `student_repo.change_student_id` verifies `cur.rowcount == 1`; `loan_repo.get_renewal_count` casts `str(loan_id)`; `book_repo.py` split into `_book_{categories,copies,queries}.py` with 100% `__all__` re-exports.)*
 
 ---
 

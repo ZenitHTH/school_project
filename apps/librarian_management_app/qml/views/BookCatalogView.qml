@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../../../common_qml"
+import "../../../common_qml/AdapterHelper.js" as AdapterHelper
 import "../../../common_qml/Typography.js" as Typography
 
 Rectangle {
@@ -33,12 +34,10 @@ Rectangle {
     function loadCategories() {
         catalogCategoryModel.clear()
         catalogCategoryModel.append({ "category_id": 0, "name": "-- ทุกหมวดหมู่ --" })
-        try {
-            var cats = JSON.parse(librarianAdmin.listCategories())
-            for (var i = 0; i < cats.length; i++) {
-                catalogCategoryModel.append(cats[i])
-            }
-        } catch (e) {}
+        var cats = AdapterHelper.safeParseJson(librarianAdmin.listCategories(), [], "BookCatalogView.loadCategories")
+        for (var i = 0; i < cats.length; i++) {
+            catalogCategoryModel.append(cats[i])
+        }
         catalogCategoryCombo.currentIndex = 0
     }
 

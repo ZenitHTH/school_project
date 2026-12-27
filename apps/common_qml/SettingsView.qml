@@ -4,6 +4,7 @@ import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import QtQuick.Window 2.15
 import "Typography.js" as Typography
+import "AdapterHelper.js" as AdapterHelper
 
 Rectangle {
     id: settingsRoot
@@ -50,10 +51,7 @@ Rectangle {
     Timer { id: sliderDebounceTimer; interval: 60; repeat: false; onTriggered: settingsRoot.applySettingsToWindow() }
 
     function getActiveAdapter() {
-        if (typeof librarianAdmin !== "undefined" && librarianAdmin) return librarianAdmin
-        if (typeof studentAdmin !== "undefined" && studentAdmin) return studentAdmin
-        if (typeof boothAdapter !== "undefined" && boothAdapter) return boothAdapter
-        return null
+        return AdapterHelper.getActiveAdapter()
     }
 
     function _applySettingsPayload(data) {

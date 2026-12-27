@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../../../common_qml"
+import "../../../common_qml/AdapterHelper.js" as AdapterHelper
 import "../../../common_qml/Typography.js" as Typography
 
 Item {
@@ -70,13 +71,11 @@ Item {
         editBookCategoryModel.clear()
         editBookCategoryModel.append({ "category_id": 0, "name": "-- ไม่ระบุหมวดหมู่ --" })
         var selectedIndex = 0
-        try {
-            var cats = JSON.parse(librarianAdmin.getCategories())
-            for (var i = 0; i < cats.length; i++) {
-                editBookCategoryModel.append(cats[i])
-                if (cats[i].category_id === categoryId) selectedIndex = i + 1
-            }
-        } catch (e) {}
+        var cats = AdapterHelper.safeParseJson(librarianAdmin.getCategories(), [], "BookActionDialogs.openEditBookDialog")
+        for (var i = 0; i < cats.length; i++) {
+            editBookCategoryModel.append(cats[i])
+            if (cats[i].category_id === categoryId) selectedIndex = i + 1
+        }
         editBookCategoryCombo.currentIndex = selectedIndex
         editBookDialog.loadCopiesBreakdown(bookId)
         editBookDialog.open()
@@ -160,16 +159,14 @@ Item {
             if (addBookStatusText.text.indexOf("⚠️") !== -1) addBookStatusText.text = ""
             return
         }
-        try {
-            var res = JSON.parse(librarianAdmin.checkBookByIsbn(rawIsbn.trim()))
-            if (res.ok && res.exists && res.book) {
-                dialogDuplicateBook = res.book
-                addBookStatusText.text = "⚠️ หนังสือนี้มีอยู่ในระบบแล้ว: '" + res.book.title + "'"
-            } else {
-                dialogDuplicateBook = null
-                if (addBookStatusText.text.indexOf("⚠️") !== -1) addBookStatusText.text = ""
-            }
-        } catch (e) {}
+        var res = AdapterHelper.safeParseJson(librarianAdmin.checkBookByIsbn(rawIsbn.trim()), null, "BookActionDialogs.checkDialogIsbnDuplicate")
+        if (res && res.ok && res.exists && res.book) {
+            dialogDuplicateBook = res.book
+            addBookStatusText.text = "⚠️ หนังสือนี้มีอยู่ในระบบแล้ว: '" + res.book.title + "'"
+        } else {
+            dialogDuplicateBook = null
+            if (addBookStatusText.text.indexOf("⚠️") !== -1) addBookStatusText.text = ""
+        }
     }
 
     function applyDialogAutofill(data) {

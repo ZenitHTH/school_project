@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../../../common_qml"
+import "../../../common_qml/AdapterHelper.js" as AdapterHelper
 import "../../../common_qml/Typography.js" as Typography
 
 StyledDialog {
@@ -35,23 +36,20 @@ StyledDialog {
     function loadCopiesBreakdown(bookId) {
         copiesListModel.clear()
         if (typeof librarianAdmin === "undefined" || !librarianAdmin) return
-        try {
-            var raw = librarianAdmin.getBookCopiesDetail(bookId)
-            var res = JSON.parse(raw)
-            if (res.ok && res.data) {
-                editDialog.availableCopies = res.data.available_copies
-                editDialog.onLoanCopies = res.data.on_loan_copies
-                var copies = res.data.copies || []
-                var rank = 0
-                for (var r = copies.length - 1; r >= 0; r--) {
-                    copies[r].remove_rank = copies[r].can_remove ? (++rank) : 0
-                }
-                editDialog.minAllowedCopies = Math.max(1, copies.length - rank)
-                for (var i = 0; i < copies.length; i++) {
-                    copiesListModel.append(copies[i])
-                }
+        var res = AdapterHelper.safeParseJson(librarianAdmin.getBookCopiesDetail(bookId), null, "EditBookDialog.loadCopiesBreakdown")
+        if (res && res.ok && res.data) {
+            editDialog.availableCopies = res.data.available_copies
+            editDialog.onLoanCopies = res.data.on_loan_copies
+            var copies = res.data.copies || []
+            var rank = 0
+            for (var r = copies.length - 1; r >= 0; r--) {
+                copies[r].remove_rank = copies[r].can_remove ? (++rank) : 0
             }
-        } catch (e) {}
+            editDialog.minAllowedCopies = Math.max(1, copies.length - rank)
+            for (var i = 0; i < copies.length; i++) {
+                copiesListModel.append(copies[i])
+            }
+        }
     }
 
     function stepCopies(delta) {

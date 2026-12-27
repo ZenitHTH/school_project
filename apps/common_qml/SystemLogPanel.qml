@@ -3,6 +3,7 @@ import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "Theme.js" as Theme
 import "Typography.js" as Typography
+import "AdapterHelper.js" as AdapterHelper
 
 Item {
     id: panelRoot
@@ -21,14 +22,11 @@ Item {
     Component.onCompleted: _ready = true
 
     function getActiveAdapter() {
-        if (typeof librarianAdmin !== "undefined" && librarianAdmin) return librarianAdmin
-        if (typeof studentAdmin !== "undefined" && studentAdmin) return studentAdmin
-        if (typeof boothAdapter !== "undefined" && boothAdapter) return boothAdapter
-        return null
+        return AdapterHelper.getActiveAdapter()
     }
 
     function _parsePayload(raw) {
-        return typeof raw === "string" ? JSON.parse(raw) : raw
+        return AdapterHelper.safeParseJson(raw, null, "SystemLogPanel")
     }
 
     function refresh() {

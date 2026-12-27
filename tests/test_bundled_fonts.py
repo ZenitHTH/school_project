@@ -1,6 +1,6 @@
 """
 tests/test_bundled_fonts.py
-Tests bundled font assets, QFontDatabase registration, QML FontLoader, and packaging specs.
+Tests bundled font assets, QFontDatabase registration, and packaging specs.
 """
 import os
 import sys
@@ -9,7 +9,6 @@ import pytest
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from PySide6.QtGui import QGuiApplication, QFont
-from PySide6.QtQml import QQmlApplicationEngine
 from core.shared.mock_qt import get_bundled_fonts_dir, register_bundled_fonts
 
 
@@ -44,19 +43,6 @@ def test_register_bundled_fonts_loads_families(qapp):
         assert any(expected in f for f in families), f"Missing font family: {expected}"
     noto_sub = [s.lower() for s in QFont.substitutes("Noto Sans")]
     assert any("noto sans thai" in s for s in noto_sub)
-
-
-def test_bundled_fonts_qml_loads(qapp):
-    # Note: BundledFonts.qml is currently unused in prod (fonts register via Python).
-    engine = QQmlApplicationEngine()
-    try:
-        engine.addImportPath(os.path.abspath("apps"))
-        engine.addImportPath(os.path.abspath("apps/common_qml"))
-        engine.load(os.path.abspath("apps/common_qml/BundledFonts.qml"))
-        assert len(engine.rootObjects()) > 0
-    finally:
-        engine.deleteLater()
-        qapp.processEvents()
 
 
 def test_packaging_specs_include_fonts_and_scripts():

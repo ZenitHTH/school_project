@@ -1,68 +1,70 @@
-import os
+"""Qt/QML bridge for the Librarian Management desktop application."""
+
+import datetime
 import json
 import logging
 import sqlite3
-import datetime
-import tempfile
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
-from core.shared.mock_qt import (
-    QObject, Signal, Slot, HAVE_QT,
-    NUMERIC_KEYS, _sanitize_for_qml, normalize_file_path,
+from apps.librarian_management_app.adapters.adapter_helpers import (
+    _IsbnWorkerSignals,
+    _json_list,
+    _json_result,
+    _serialize_sync_result,
+    _serialize_transfer_result,
 )
-from core.shared.path_validation import (
-    active_db_realpath as _active_db_realpath,
-    validate_input_path as _validate_input_path,
-    validate_output_path as _validate_output_path,
-)
-from core.shared.result_guards import (
-    safe_slot_bool,
-    safe_slot_dict,
-    safe_slot_list,
-    safe_slot_result,
-    safe_slot_void,
-)
-from core.shared.settings_service import SettingsService
-from core.shared.settings_adapter_mixin import SettingsAdapterMixin
-
-from core.library.services.catalog_service import CatalogService
-from core.library.services.fine_service import FineService
-from core.library.services.isbn_service import IsbnLookupService
-from core.library.services.chulabook_service import detect_chulabook_books
-from core.library.services.loan_service import LoanService
-from core.library.services.reservation_service import ReservationService
+from apps.librarian_management_app.adapters.catalog_mixin import CatalogAdapterMixin
+from apps.librarian_management_app.adapters.circulation_mixin import CirculationAdapterMixin
+from apps.librarian_management_app.adapters.lan_config_mixin import LanConfigAdapterMixin
 from core.library.services.book_transfer_service import (
     apply_books_import,
     export_books_db,
     preview_books_import,
 )
+from core.library.services.catalog_service import CatalogService
+from core.library.services.chulabook_service import detect_chulabook_books
+from core.library.services.fine_service import FineService
+from core.library.services.isbn_service import IsbnLookupService
+from core.library.services.loan_service import LoanService
+from core.library.services.reservation_service import ReservationService
+from core.shared.path_validation import (
+    active_db_realpath as _active_db_realpath,
+    validate_input_path as _validate_input_path,
+    validate_output_path as _validate_output_path,
+)
+from core.shared.qt_compat import (
+    HAVE_QT,
+    NUMERIC_KEYS,
+    QObject,
+    Signal,
+    Slot,
+    _sanitize_for_qml,
+    normalize_file_path,
+)
+from core.shared.result_guards import (
+    safe_slot_bool,
+    safe_slot_list,
+    safe_slot_result,
+    safe_slot_void,
+)
+from core.shared.settings_adapter_mixin import SettingsAdapterMixin
+from core.shared.settings_service import SettingsService
 from core.student.services.student_service import StudentService
 from core.student.services.student_sync_service import apply_student_sync, preview_student_sync
-from data.repositories import book_repo, log_repo
+from data.repositories import log_repo
 from data.sync.apply import apply_sync
 from data.sync.export import export_snapshot
-
 
 logger = logging.getLogger("smte.librarian")
 
 
-class _IsbnWorkerSignals(QObject):
-    done = Signal(str, object)
-
-
-def _json_result(ok: bool, data: Any = None, error: Optional[str] = None) -> str:
-    return json.dumps({
-        "ok": bool(ok),
-        "error": error,
-        "data": _sanitize_for_qml(data) if data is not None else None,
-    })
-
-
-def _json_list(res: Any) -> str:
-    return json.dumps(_sanitize_for_qml(res.data) if res.ok else [])
-
-
-class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
+class LibrarianAdminAdapter(
+    QObject,
+    SettingsAdapterMixin,
+    CatalogAdapterMixin,
+    CirculationAdapterMixin,
+    LanConfigAdapterMixin,
+):
     """Bridge between PySide6/QML and core services for Librarian Management App."""
 
     log_app_name = "SMTE-LibrarianManagement"
@@ -91,10 +93,54 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         self.fine_svc = FineService(conn)
         self.res_svc = ReservationService(conn)
         self.student_svc = StudentService(conn)
-        self.loan_svc = LoanService(conn, fine_service=self.fine_svc, reservation_service=self.res_svc, student_service=self.student_svc)
+        self.loan_svc = LoanService(
+            conn,
+            fine_service=self.fine_svc,
+            reservation_service=self.res_svc,
+            student_service=self.student_svc,
+        )
         self.isbn_svc = IsbnLookupService(conn)
         self.settings_svc = settings_service or SettingsService()
         self._isbn_workers: List[Any] = []
+
+    @staticmethod
+    def _serialize_sync_result(res: Any) -> str:
+        return _serialize_sync_result(res)
+
+    @staticmethod
+    def _serialize_transfer_result(res: Any) -> str:
+        return _serialize_transfer_result(res)
+
+    def _active_db_realpath(self) -> Optional[str]:
+        """Return canonical file path of the active SQLite database if file-backed."""
+        return _active_db_realpath(self.conn)
+
+    def _mark_first_launch_done(self) -> None:
+        try:
+            cur = self.conn.cursor()
+            now = datetime.datetime.now().isoformat()
+            cur.execute(
+                "INSERT OR REPLACE INTO sync_state (key, value, updated_at) "
+                "VALUES ('library_first_launch_done', '1', ?);",
+                (now,),
+            )
+            self.conn.commit()
+        except Exception as exc:
+            logger.warning("Failed to mark library_first_launch_done: %s", exc)
+
+    def _validate_sync_path(
+        self, file_path: str, allowed_exts: Tuple[str, ...]
+    ) -> Tuple[Optional[str], Optional[str]]:
+        clean_path, err = _validate_input_path(file_path, allowed_exts, self.conn)
+        if err or not clean_path:
+            err_json = json.dumps({
+                "ok": False,
+                "error": err or "Invalid file path.",
+                "data": None,
+                "warnings": [],
+            })
+            return None, err_json
+        return clean_path, None
 
     @Slot(result=bool)
     @safe_slot_bool(default=False, logger_name="smte.librarian")
@@ -165,377 +211,12 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             )
         return _json_result(res.ok, res.data, res.error)
 
-    def _mark_first_launch_done(self) -> None:
-        try:
-            cur = self.conn.cursor()
-            now = datetime.datetime.now().isoformat()
-            cur.execute(
-                "INSERT OR REPLACE INTO sync_state (key, value, updated_at) VALUES ('library_first_launch_done', '1', ?);",
-                (now,)
-            )
-            self.conn.commit()
-        except Exception as exc:
-            logger.warning("Failed to mark library_first_launch_done: %s", exc)
-
     @Slot(str, result=str)
     @safe_slot_list(logger_name="smte.librarian")
     def searchStudents(self, query: str) -> str:
         """Mini student search backed by local mirror."""
         res = self.student_svc.search(query=query)
-        data = _sanitize_for_qml(res.data) if res.ok else []
-        return json.dumps(data)
-
-    @Slot(str, "int", result=str)
-    @safe_slot_list(logger_name="smte.librarian")
-    def searchBooks(self, query: str = "", category_id: int = 0) -> str:
-        """FTS search for catalog. Also matches barcode stickers; optional category filter."""
-        res = self.catalog_svc.search(query=query, category_id=category_id or None)
-        data = _sanitize_for_qml(res.data) if res.ok else []
-        return json.dumps(data)
-
-    @Slot(int, result=str)
-    @safe_slot_dict(logger_name="smte.librarian")
-    def getBook(self, book_id: int) -> str:
-        """Get book info and copies."""
-        res = self.catalog_svc.get_book(book_id)
-        data = _sanitize_for_qml(res.data) if res.ok else {}
-        return json.dumps(data)
-
-    @Slot(str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def checkBookByIsbn(self, isbn: str) -> str:
-        """Check if an active book with this ISBN already exists."""
-        res = self.catalog_svc.get_active_book_by_isbn(isbn)
-        if not res.ok:
-            return json.dumps({"ok": False, "exists": False, "error": res.error, "book": None})
-        if res.data is None:
-            return json.dumps({"ok": True, "exists": False, "book": None})
-        return json.dumps({"ok": True, "exists": True, "book": _sanitize_for_qml(res.data)})
-
-    @Slot(result=str)
-    @Slot(str, result=str)
-    @safe_slot_list(logger_name="smte.librarian")
-    def getBooksWithBarcodes(self, query: str = "") -> str:
-        """Get active books with persisted non-disposed barcodes."""
-        rows = book_repo.list_books_with_barcodes(self.conn, query=query)
-        return json.dumps(_sanitize_for_qml(rows))
-
-    @Slot(str, str, str, str, str, str, str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def addBook(
-        self,
-        title: str,
-        isbn: str = "",
-        author: str = "",
-        publisher: str = "",
-        category_id: str = "",
-        shelf_location: str = "",
-        barcodes_csv: str = "",
-    ) -> str:
-        """Add book with auto-generated copies (if number) or explicit barcodes."""
-        cat_id = int(category_id) if category_id and category_id.isdigit() else None
-        copy_count = 0
-        barcodes = None
-        if barcodes_csv:
-            clean = barcodes_csv.strip()
-            if clean.isdigit():
-                copy_count = int(clean)
-            else:
-                barcodes = [b.strip() for b in clean.split(",") if b.strip()]
-        else:
-            copy_count = 1
-
-        res = self.catalog_svc.add_book(
-            title=title,
-            isbn=isbn or None,
-            author=author or None,
-            publisher=publisher or None,
-            category_id=cat_id,
-            shelf_location=shelf_location or None,
-            barcodes=barcodes,
-            copy_count=copy_count,
-        )
-        return _json_result(res.ok, res.data, res.error)
-
-    @Slot(int, str, result=str)
-    @Slot(int, int, result=str)
-    @Slot(int, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def addCopies(self, book_id: int, copies_or_barcodes: Any = "1") -> str:
-        """Add additional copies (auto-generated by count or explicit barcodes)."""
-        if isinstance(copies_or_barcodes, int):
-            additional_count = copies_or_barcodes
-            barcodes = None
-        else:
-            clean = str(copies_or_barcodes).strip() if copies_or_barcodes is not None else ""
-            additional_count = 0
-            barcodes = None
-            if not clean:
-                additional_count = 1
-            elif clean.isdigit():
-                additional_count = int(clean)
-            else:
-                barcodes = [b.strip() for b in clean.split(",") if b.strip()]
-
-        res = self.catalog_svc.add_copies(
-            book_id=book_id,
-            barcodes=barcodes,
-            additional_count=additional_count,
-        )
-        return _json_result(res.ok, res.data, res.error)
-
-    def _attach_book_titles(self, items: list) -> list:
-        """Resolve book titles from DB for bare barcode strings or dicts missing title."""
-        barcodes_to_lookup = [
-            (item["barcode"] if isinstance(item, dict) else str(item)).strip()
-            for item in items
-            if not (isinstance(item, dict) and item.get("title"))
-        ]
-        title_map: Dict[str, str] = {}
-        if barcodes_to_lookup:
-            placeholders = ",".join("?" for _ in barcodes_to_lookup)
-            rows = self.conn.execute(
-                f"SELECT bc.barcode, b.title FROM book_copies bc "
-                f"JOIN books b ON b.book_id = bc.book_id WHERE bc.barcode IN ({placeholders})",
-                barcodes_to_lookup,
-            ).fetchall()
-            title_map = {r["barcode"]: r["title"] for r in rows}
-
-        enriched = []
-        for item in items:
-            if isinstance(item, dict):
-                bc = str(item.get("barcode", "")).strip()
-                enriched.append({"barcode": bc, "title": item.get("title") or title_map.get(bc, "")})
-            else:
-                bc = str(item).strip()
-                enriched.append({"barcode": bc, "title": title_map.get(bc, "")})
-        return enriched
-
-    @Slot(str, str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def exportLabelsPdf(self, barcodes_json: str, output_path: str = "") -> str:
-        """Export barcode labels to printable A4 PDF."""
-        created_temp = False
-        temp_path = ""
-        try:
-            from core.library.services.label_service import export_label_sheet_pdf
-            items = self._attach_book_titles(json.loads(barcodes_json))
-            if not (output_path or "").strip():
-                with tempfile.NamedTemporaryFile(
-                    prefix="library_labels_", suffix=".pdf", delete=False
-                ) as tf:
-                    temp_path = tf.name
-                created_temp = True
-                normalized = temp_path
-                real_path = os.path.realpath(temp_path)
-            else:
-                normalized, real_path, err = _validate_output_path(output_path, (".pdf",), self.conn)
-                if err or not real_path or not normalized:
-                    return json.dumps({"ok": False, "error": err or "Invalid PDF output path."})
-            export_label_sheet_pdf(items, real_path)
-            return json.dumps({"ok": True, "data": {"output_path": normalized}})
-        except Exception as e:
-            logger.exception("Failed to export labels PDF: %s", e)
-            if created_temp and temp_path and os.path.exists(temp_path):
-                try:
-                    os.unlink(temp_path)
-                except OSError as exc:
-                    logger.warning("Failed to clean up temp PDF %s: %s", temp_path, exc)
-            return json.dumps({"ok": False, "error": str(e)})
-
-    @Slot(str, result=bool)
-    @safe_slot_bool(default=False, logger_name="smte.librarian")
-    def openLocalFile(self, file_path: str) -> bool:
-        """Open a validated local PDF file with the OS handler via QUrl.fromLocalFile."""
-        real_path, err = _validate_input_path(file_path, (".pdf",), self.conn)
-        if err or not real_path or not HAVE_QT:
-            return False
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices
-        return bool(QDesktopServices.openUrl(QUrl.fromLocalFile(real_path)))
-
-    def _resolve_next_book_id(self) -> int:
-        """Query next book_id from sqlite_sequence or fallback to MAX(book_id)."""
-        sql = """
-            SELECT COALESCE(
-                (SELECT seq FROM sqlite_sequence WHERE name = 'books'),
-                (SELECT MAX(book_id) FROM books),
-                0
-            ) + 1;
-        """
-        cur = self.conn.cursor()
-        cur.execute(sql)
-        row = cur.fetchone()
-        return row[0] if row else 1
-
-    @Slot(int, int, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def previewBarcodes(self, book_id: int, count: int) -> str:
-        """Preview deterministic barcode generation before committing."""
-        try:
-            from core.library.policy import format_barcode
-            from data.repositories import book_repo
-            count = max(1, count)
-            target_id = self._resolve_next_book_id() if book_id <= 0 else book_id
-            start_seq = 1 if book_id <= 0 else (book_repo.count_copies_ever(self.conn, book_id) + 1)
-            barcodes = [format_barcode(target_id, seq) for seq in range(start_seq, start_seq + count)]
-            return json.dumps({"ok": True, "target_book_id": target_id, "barcodes": barcodes})
-        except Exception as e:
-            logger.exception("Failed to preview barcodes for book_id=%s: %s", book_id, e)
-            return json.dumps({"ok": False, "error": str(e), "barcodes": []})
-
-    @Slot(result=str)
-    @safe_slot_list(logger_name="smte.librarian")
-    def getCategories(self) -> str:
-        """Return list of available categories."""
-        try:
-            cur = self.conn.cursor()
-            cur.execute("SELECT category_id, name FROM categories ORDER BY category_id;")
-            cats = [{"category_id": r[0], "name": r[1]} for r in cur.fetchall()]
-            return json.dumps(_sanitize_for_qml(cats))
-        except Exception as exc:
-            logger.exception("Failed to load categories: %s", exc)
-            return json.dumps([])
-
-    @Slot(int, str, str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def markCopy(self, copy_id: int, new_status: str, reason: str = "") -> str:
-        """Change copy status."""
-        res = self.catalog_svc.mark_copy(copy_id, new_status, reason=reason or None)
-        return json.dumps({"ok": res.ok, "error": res.error})
-
-    @Slot(str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def getCopyByBarcode(self, barcode: str) -> str:
-        """Barcode scan lookup."""
-        res = self.catalog_svc.get_copy_by_barcode(barcode)
-        data = _sanitize_for_qml(res.data) if res.ok else {}
-        return json.dumps({"ok": res.ok, "data": data, "error": res.error})
-
-    @Slot(int, str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def checkout(self, student_id: int, barcode: str) -> str:
-        """Checkout book copy to student."""
-        res = self.loan_svc.checkout(student_id=student_id, barcode=barcode)
-        return _json_result(res.ok, res.data, res.error)
-
-    @Slot(int, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def returnBook(self, loan_id: int) -> str:
-        """Return book copy."""
-        res = self.loan_svc.return_book(loan_id)
-        return _json_result(res.ok, res.data, res.error)
-
-    @Slot(str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def returnByBarcode(self, barcode: str) -> str:
-        """Return book copy directly by barcode without loading all active loans."""
-        res = self.loan_svc.return_by_barcode(barcode, actor="Librarian")
-        return _json_result(res.ok, res.data, res.error)
-
-    @Slot(int, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def renewLoan(self, loan_id: int) -> str:
-        """Extend due date."""
-        res = self.loan_svc.renew(loan_id)
-        return _json_result(res.ok, res.data, res.error)
-
-    @Slot(result=str)
-    @safe_slot_list(logger_name="smte.librarian")
-    def getActiveLoans(self) -> str:
-        """Fetch all currently borrowed books."""
-        res = self.loan_svc.get_active_loans()
-        return json.dumps(_sanitize_for_qml(res.data) if res.ok else [])
-
-    @Slot(int, result=str)
-    @safe_slot_list(logger_name="smte.librarian")
-    def getStudentBorrowHistory(self, student_id: int) -> str:
-        """Fetch borrow history for student."""
-        res = self.loan_svc.get_student_history(student_id)
-        return json.dumps(_sanitize_for_qml(res.data) if res.ok else [])
-
-    @Slot(int, result=str)
-    @safe_slot_list(logger_name="smte.librarian")
-    def getCopyBorrowHistory(self, copy_id: int) -> str:
-        """Fetch lending trail for copy."""
-        res = self.loan_svc.get_copy_history(copy_id)
-        return json.dumps(_sanitize_for_qml(res.data) if res.ok else [])
-
-    @Slot(result=str)
-    @safe_slot_list(logger_name="smte.librarian")
-    def listFines(self) -> str:
-        """Fetch all fines."""
-        res = self.fine_svc.list_fines()
-        return json.dumps(_sanitize_for_qml(res.data) if res.ok else [])
-
-    @Slot(int, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def payFine(self, fine_id: int) -> str:
-        """Pay fine."""
-        res = self.fine_svc.record_payment(fine_id)
-        return json.dumps({"ok": res.ok, "error": res.error})
-
-    @Slot(result=str)
-    @safe_slot_list(logger_name="smte.librarian")
-    def listCategories(self) -> str:
-        """List categories."""
-        res = self.catalog_svc.list_categories()
         return _json_list(res)
-
-    @Slot(str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def addCategory(self, name: str) -> str:
-        """Add category."""
-        res = self.catalog_svc.add_category(name)
-        return _json_result(res.ok, res.data, res.error)
-
-    @Slot(int, str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def renameCategory(self, category_id: int, new_name: str) -> str:
-        """Rename category."""
-        res = self.catalog_svc.rename_category(category_id, new_name)
-        return _json_result(res.ok, res.data, res.error)
-
-    @Slot(int, result=str)
-    @safe_slot_list(logger_name="smte.librarian")
-    def getBooksInCategory(self, category_id: int) -> str:
-        """Get books assigned to a category."""
-        res = self.catalog_svc.get_books_in_category(category_id)
-        return _json_list(res)
-
-    @Slot(int, str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def deleteCategory(self, category_id: int, reassign_to_id_str: str = "") -> str:
-        """Delete category with optional book reassignment."""
-        reassign_id = int(reassign_to_id_str) if reassign_to_id_str.strip() else None
-        res = self.catalog_svc.delete_category(category_id, reassign_id)
-        return _json_result(res.ok, res.data, res.error)
-
-    @staticmethod
-    def _serialize_sync_result(res: Any) -> str:
-        if not res.ok:
-            logger.warning("Librarian student sync failed: %s", res.error)
-        payload = {
-            "ok": bool(res.ok),
-            "error": res.error,
-            "data": _sanitize_for_qml(res.data) if res.ok else None,
-            "warnings": _sanitize_for_qml(list(getattr(res, "warnings", None) or [])),
-        }
-        return json.dumps(payload)
-
-    def _validate_sync_path(
-        self, file_path: str, allowed_exts: Tuple[str, ...]
-    ) -> Tuple[Optional[str], Optional[str]]:
-        clean_path, err = _validate_input_path(file_path, allowed_exts, self.conn)
-        if err or not clean_path:
-            err_json = json.dumps({
-                "ok": False,
-                "error": err or "Invalid file path.",
-                "data": None,
-                "warnings": [],
-            })
-            return None, err_json
-        return clean_path, None
 
     @Slot(str, result=str)
     @Slot(str, str, result=str)
@@ -555,7 +236,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             mode="merge",
             missing_policy=missing_policy or "mark_transferred_out",
         )
-        return self._serialize_sync_result(res)
+        return _serialize_sync_result(res)
 
     @Slot(str, result=str)
     @Slot(str, str, result=str)
@@ -585,7 +266,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         )
         if res.ok:
             self._mark_first_launch_done()
-        return self._serialize_sync_result(res)
+        return _serialize_sync_result(res)
 
     @Slot(str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
@@ -595,7 +276,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         if err_json or not clean_path:
             return err_json or ""
         res = preview_student_sync(self.conn, clean_path, mode="merge", missing_policy="keep")
-        return self._serialize_sync_result(res)
+        return _serialize_sync_result(res)
 
     @Slot(str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
@@ -614,7 +295,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         )
         if res.ok:
             self._mark_first_launch_done()
-        return self._serialize_sync_result(res)
+        return _serialize_sync_result(res)
 
     @Slot(result=str)
     @safe_slot_list(logger_name="smte.librarian")
@@ -622,52 +303,6 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         """Fetch local activity logs."""
         rows = log_repo.get_activity_logs(self.conn, limit=100)
         return json.dumps(_sanitize_for_qml([dict(r) for r in rows]))
-
-    @Slot(int, str, str, str, str, str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def updateBook(
-        self,
-        book_id: int,
-        title: str,
-        isbn: str = "",
-        author: str = "",
-        category_id_str: str = "",
-        shelf_location: str = "",
-    ) -> str:
-        """Update book metadata from QML."""
-        cat_id = int(category_id_str) if category_id_str and category_id_str.isdigit() else None
-        res = self.catalog_svc.update_book(
-            book_id=book_id,
-            title=title,
-            isbn=isbn or None,
-            author=author or None,
-            category_id=cat_id,
-            shelf_location=shelf_location or None,
-        )
-        return _json_result(res.ok, res.data, res.error)
-
-    @Slot(int, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def deleteBook(self, book_id: int) -> str:
-        """Retire (soft-delete) a book and all its copies."""
-        res = self.catalog_svc.retire_book(book_id)
-        return json.dumps({"ok": res.ok, "error": res.error})
-
-    @Slot(int, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def getBookCopiesDetail(self, book_id: int) -> str:
-        """Get copy breakdown, active loans, and barcode details for editing."""
-        res = self.catalog_svc.get_book_copies_summary(book_id)
-        data = _sanitize_for_qml(res.data) if res.ok else None
-        return json.dumps({"ok": res.ok, "error": res.error, "data": data})
-
-    @Slot(int, int, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def adjustBookCopies(self, book_id: int, target_total: int) -> str:
-        """Adjust total copies up or down for a book."""
-        res = self.catalog_svc.adjust_total_copies(book_id, target_total, actor="Librarian")
-        data = _sanitize_for_qml(res.data) if res.ok else None
-        return json.dumps({"ok": res.ok, "error": res.error, "data": data})
 
     @Slot(str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
@@ -694,11 +329,15 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
 
         clean_raw = (isbn or "").strip()
         if clean_raw and not is_arabic_isbn(clean_raw):
-            self.isbnLookupCompleted.emit(json.dumps({"ok": False, "error": "ลืมเปลี่ยนภาษา", "data": None}))
+            self.isbnLookupCompleted.emit(
+                json.dumps({"ok": False, "error": "ลืมเปลี่ยนภาษา", "data": None})
+            )
             return
         norm = normalize_isbn(clean_raw)
         if not is_valid_isbn(norm):
-            self.isbnLookupCompleted.emit(json.dumps({"ok": False, "error": "cannot fetch data", "data": None}))
+            self.isbnLookupCompleted.emit(
+                json.dumps({"ok": False, "error": "cannot fetch data", "data": None})
+            )
             return
         local_data = self.isbn_svc._lookup_local(norm)
         if local_data:
@@ -761,77 +400,6 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         self.chulabookCheckCompleted.emit(payload)
         return payload
 
-    @Slot(result=str)
-    @safe_slot_dict(logger_name="smte.librarian")
-    def getLanServerInfo(self) -> str:
-        """Return JSON connection details for the embedded Booth LAN server."""
-        server = self.lan_manager.lan_server if self.lan_manager is not None else self.lan_server
-        if server is None:
-            return json.dumps({"running": False, "ip": "", "port": 0, "token": ""})
-        running = bool(
-            server.running
-            if hasattr(server, "running")
-            else getattr(server, "_httpd", None) is not None
-        )
-        if not running:
-            return json.dumps({"running": False, "ip": "", "port": 0, "token": ""})
-        return json.dumps({
-            "running": True,
-            "ip": str(server.get_lan_ip()),
-            "port": int(server.port),
-            "token": str(server.token),
-        })
-
-    def _ensure_lan_manager(self) -> Any:
-        """Return active LanServiceManager, creating one lazily when needed."""
-        if self.lan_manager is None:
-            from core.network.lan_manager import LanServiceManager
-
-            self.lan_manager = LanServiceManager(
-                self.conn, config_path=self.lan_config_path, lan_server=self.lan_server
-            )
-        return self.lan_manager
-
-    @Slot(result=str)
-    @safe_slot_dict(logger_name="smte.librarian")
-    def getLanConfig(self) -> str:
-        """Return JSON status and configuration of the Librarian LAN server."""
-        try:
-            return json.dumps(_sanitize_for_qml(self._ensure_lan_manager().status_dict()))
-        except Exception as exc:
-            logger.exception("Failed to read LAN config: %s", exc)
-            return json.dumps({"ok": False, "error": str(exc)})
-
-    @Slot(bool, int, int, str, result=str)
-    @safe_slot_result(logger_name="smte.librarian")
-    def saveAndApplyLanConfig(
-        self, enabled: bool, port: int, discovery_port: int, token: str
-    ) -> str:
-        """Validate, persist, and live-apply Librarian LAN server settings."""
-        try:
-            mgr = self._ensure_lan_manager()
-            result = mgr.apply_config(enabled, port, discovery_port, token)
-            self.lan_server = mgr.lan_server
-            return json.dumps(_sanitize_for_qml(result))
-        except Exception as exc:
-            logger.exception("Failed to save and apply LAN config: %s", exc)
-            return json.dumps({"ok": False, "error": str(exc)})
-
-    def _active_db_realpath(self) -> Optional[str]:
-        """Return canonical file path of the active SQLite database if file-backed."""
-        return _active_db_realpath(self.conn)
-
-    @staticmethod
-    def _serialize_transfer_result(res: Any) -> str:
-        if not res.ok:
-            logger.warning("Librarian DB transfer failed: %s", res.error)
-        payload = {
-            "ok": bool(res.ok),
-            "error": res.error,
-            "data": _sanitize_for_qml(res.data) if res.ok else None,
-        }
-        return json.dumps(payload)
-
     @Slot(str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
     def exportStudentSnapshot(self, output_path: str) -> str:
@@ -844,7 +412,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             data = dict(res.data)
             data["output_path"] = normalized
             return json.dumps({"ok": True, "error": None, "data": _sanitize_for_qml(data)})
-        return self._serialize_transfer_result(res)
+        return _serialize_transfer_result(res)
 
     @Slot(str, str, bool, result=str)
     @safe_slot_result(logger_name="smte.librarian")
@@ -865,7 +433,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             data = dict(res.data)
             data["output_path"] = normalized
             return json.dumps({"ok": True, "error": None, "data": _sanitize_for_qml(data)})
-        return self._serialize_transfer_result(res)
+        return _serialize_transfer_result(res)
 
     @Slot(str, str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
@@ -874,7 +442,7 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
         clean_path, err = _validate_input_path(input_path, (".sqlite", ".db", ".xlsx"), self.conn)
         if err or not clean_path:
             return json.dumps({"ok": False, "error": err or "Invalid import path.", "data": None})
-        return self._serialize_transfer_result(preview_books_import(self.conn, clean_path, mode=mode))
+        return _serialize_transfer_result(preview_books_import(self.conn, clean_path, mode=mode))
 
     @Slot(str, str, str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
@@ -892,9 +460,4 @@ class LibrarianAdminAdapter(QObject, SettingsAdapterMixin):
             db_path=self._active_db_realpath() or "",
             actor=actor,
         )
-        return self._serialize_transfer_result(res)
-
-
-
-
-
+        return _serialize_transfer_result(res)

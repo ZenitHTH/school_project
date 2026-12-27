@@ -11,18 +11,19 @@ owners:
   - data/migrations/0009_copies_book_status_idx.sql
   - data/migrations/0010_perf_indexes.sql
   - data/migrations/0011_active_class_stats_view.sql
+  - data/migrations/0012_isbn_cache.sql
   - data/migrate.py
 tests:
   - tests/test_migrations.py
   - tests/test_trigram_migration.py
   - tests/test_repositories.py
   - tests/test_barcode_and_disposed.py
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # SQLite Database Schema & Migrations
 
-All SQLite connections open via `get_connection(...)` in `data/db.py` (see [[wiki/database/repositories|Repositories & Data Layer]] and [[wiki/database/encryption-and-security|Encryption & Security]]). Schema versioning is tracked via **`PRAGMA user_version`** in `data/migrate.py` (current HEAD schema version: **`11`**).
+All SQLite connections open via `get_connection(...)` in `data/db.py` (see [[wiki/database/repositories|Repositories & Data Layer]] and [[wiki/database/encryption-and-security|Encryption & Security]]). Schema versioning is tracked via **`PRAGMA user_version`** in `data/migrate.py` (current schema version: **`12`**).
 
 ---
 
@@ -72,8 +73,8 @@ All SQLite connections open via `get_connection(...)` in `data/db.py` (see [[wik
 ### Views
 - **`v_class_statistics`** (recreated in migration `0011`): groups `enrollments` joined with `students` by `(academic_year, semester, grade_level, room, track)` returning `male_count`, `female_count`, `total`, filtered to **`WHERE s.status = 'active'`**.
 
-### Non-Migration Tables (Created Lazily / In Transfer Bundles)
-- **`isbn_cache`** — created lazily by `IsbnLookupService._init_cache_table()` in `core/library/services/isbn_service.py`:
+### Caching & Transfer Bundle Tables
+- **`isbn_cache`** (migrated in `0012_isbn_cache.sql`; idempotent `CREATE TABLE IF NOT EXISTS` retained in `IsbnLookupService._init_cache_table()` for unmigrated in-memory test DBs):
   ```sql
   CREATE TABLE IF NOT EXISTS isbn_cache (
       isbn TEXT PRIMARY KEY,
@@ -116,13 +117,13 @@ All SQLite connections open via `get_connection(...)` in `data/db.py` (see [[wik
 | `0009` | `0009_copies_book_status_idx.sql` | Adds composite index `idx_copies_book_status(book_id, status)`. |
 | `0010` | `0010_perf_indexes.sql` | Adds 5 composite indexes + 2 normalized expression indexes (`idx_books_norm_isbn`, `idx_copies_norm_barcode`). |
 | `0011` | `0011_active_class_stats_view.sql` | Recreates `v_class_statistics` filtered to `WHERE s.status = 'active'`. |
+| `0012` | `0012_isbn_cache.sql` | Moves `isbn_cache` table DDL into idempotent schema migrations. |
 
 ---
 
 ## Known Caveats / Code Drift
-- `data/migrations/0007_trigram_fts.sql` line 1 comment erroneously says `-- Migration 0005:`.
 - `data/migrate.py` uses `PRAGMA user_version` (not a `schema_migrations` table).
-- `books.category` (text) remains alongside `books.category_id`; `book_repo.update_book` does not update the legacy text column.
+- `books.category` (text) remains alongside `books.category_id` (now synced by `book_repo.update_book` as of Wave 1).
 - `students.status` has no SQL `CHECK` constraint; legal transitions are enforced in `core/student/services/student_service.py`.
 
 ---

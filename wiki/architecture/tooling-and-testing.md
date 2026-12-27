@@ -9,7 +9,7 @@ owners:
   - scripts/seed_demo.py
   - doc/
   - tests/
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # Tooling, Scripts, Testing & Historical Docs
@@ -73,10 +73,10 @@ last_synced: b260b0c
 - **`README.md`**, **`AGENTS.md`**, **`CLAUDE.md`**: repo entrypoints and AI agent invariants.
 
 ## Known Caveats / Code Drift
-- **Strict `xfail` Bug Checklist (1 deferred remaining after Wave 1/2a/2b/3/4, baseline `614 passed, 1 xfailed`; 27 fixed from original 28)**:
+- **Strict `xfail` Bug Checklist (1 deferred remaining after Wave 1/2a/2b/3/4/4.5/5, baseline `613 passed, 1 xfailed`; 27 fixed from original 28)**:
   - *Deferred (1)*: `book_transfer_service.py:234` `replace` wiping returned loans/paid fines — deferred policy decision (`test_book_transfer_service.py`).
 - `scripts/seed_demo.py` does not accept a DB path or persist data (only writes to `:memory:`).
-- `scripts/capture_ui.py` directly invokes Librarian QML method names and stack indices; verify against `apps/librarian_management_app/qml/Main.qml` if run after UI refactors.
+- `scripts/capture_ui.py` has zero references to the renamed view filenames (`BookRegistrationView.qml` / `BarcodePrintStudioView.qml`), though it directly invokes Librarian QML method names and stack indices; verify against `apps/librarian_management_app/qml/Main.qml` if run after UI refactors.
 - `tests/test_ui_librarian.py` and `test_ui_student_modernization.py` require `QQmlComponent` standalone instantiation for Repeater/ListView delegate geometry checks under this PySide6 build.
 
 ## Related Pages

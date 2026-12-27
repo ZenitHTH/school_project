@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../../common_qml"
+import "../../common_qml/AdapterHelper.js" as AdapterHelper
 
 ApplicationWindow {
     id: boothWindow
@@ -402,9 +403,10 @@ ApplicationWindow {
         if (typeof boothAdapter === "undefined" || boothAdapter === null || !boothAdapter.getConnectionStatus) {
             return
         }
-        try {
-            connectionStatus = JSON.parse(boothAdapter.getConnectionStatus())
-        } catch (e) {}
+        var parsed = AdapterHelper.safeParseJson(boothAdapter.getConnectionStatus(), null, "Booth.refreshConnectionStatus")
+        if (parsed) {
+            connectionStatus = parsed
+        }
     }
 
     function refreshDbEmpty() {

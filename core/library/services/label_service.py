@@ -7,6 +7,15 @@ ISO/IEC 15417 Code 128 character set B + Vector PDF 1.4 generator.
 import math
 from typing import Any, Dict, List, Tuple, Union
 
+# Shared A4 label sheet geometry & title sizing (reused by label_qt_renderer)
+PAGE_WIDTH_PT = 595.28
+PAGE_HEIGHT_PT = 841.89
+PAGE_MARGIN_PT = 24.0
+CELL_PADDING_PT = 4.0
+TITLE_ZONE_H_PT = 32.0
+TITLE_LINE_GAP_PT = 2.2
+TITLE_SIZE_SPECS = ((7.5, 1), (6.5, 2), (6.0, 3), (5.5, 4))
+
 # ISO/IEC 15417 Code 128 patterns (0..106)
 # Each pattern is an 11-module bit pattern (except stop pattern 106 which has 13 modules).
 _CODE128_PATTERNS = (
@@ -163,7 +172,8 @@ def _wrap_ascii_title(
     title: str, max_width_pt: float, max_lines: int = 4
 ) -> Tuple[List[Tuple[str, float]], float]:
     """Fit ASCII title into 1..4 wrapped lines, stepping font size down for longer titles."""
-    for pt_size, limit in ((7.5, 1), (6.5, 2), (6.0, 3), (5.5, max_lines)):
+    for pt_size, limit in TITLE_SIZE_SPECS:
+        limit = max_lines if limit == 4 else limit
         if limit == 1:
             esc, w9 = _escape_pdf_literal(title)
             w = w9 * (pt_size / 9.0)
@@ -203,10 +213,10 @@ def _render_label_cell(
 
     # 2. Optional book title in fixed 32.0 pt top zone (vertically centered 1..4 lines)
     title_zone_top = cell_y + cell_height - cell_padding - 1.5
-    title_zone_h = 32.0
+    title_zone_h = TITLE_ZONE_H_PT
     if clean_title:
         title_lines, pt_size = _wrap_ascii_title(clean_title, inner_w)
-        line_h = pt_size + 2.2
+        line_h = pt_size + TITLE_LINE_GAP_PT
         block_h = len(title_lines) * line_h
         top_offset = max(0.0, (title_zone_h - block_h) / 2.0)
         first_y = title_zone_top - top_offset - (line_h + pt_size * 0.65) / 2.0
@@ -246,7 +256,7 @@ def _render_label_cell(
             m += 1
     stream_lines.append("Q")
 
-    # 3. Human-readable barcode text
+    # 4. Human-readable barcode text
     escaped_text, text_width = _escape_pdf_literal(barcode_str)
     text_x = cell_x + (cell_width - text_width) / 2.0
     text_y = cell_y + cell_padding + 6.0
@@ -331,17 +341,17 @@ def export_label_sheet_pdf(
         export_label_sheet_qt_pdf(barcode_items, output_path, cols, rows, _encode_code128_b_bits)
         return
 
-    page_width = 595.28  # A4 width in pt
-    page_height = 841.89  # A4 height in pt
-    margin_x = 24.0
-    margin_y = 24.0
+    page_width = PAGE_WIDTH_PT
+    page_height = PAGE_HEIGHT_PT
+    margin_x = PAGE_MARGIN_PT
+    margin_y = PAGE_MARGIN_PT
 
     usable_width = page_width - (2.0 * margin_x)
     usable_height = page_height - (2.0 * margin_y)
 
     cell_width = usable_width / cols
     cell_height = usable_height / rows
-    cell_padding = 4.0
+    cell_padding = CELL_PADDING_PT
 
     items_per_page = cols * rows
     total_pages = math.ceil(len(barcode_items) / items_per_page)

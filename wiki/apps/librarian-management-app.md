@@ -17,7 +17,7 @@ tests:
   - tests/test_security_adapters.py
   - tests/test_app_logging_wiring.py
   - tests/test_qml_loads.py
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # Librarian Management App Architecture (`apps/librarian_management_app/`)
@@ -31,7 +31,11 @@ Desktop library administration app providing catalog management, ISBN autofill, 
 apps/librarian_management_app/
 ├── main.py                              # Entrypoint (SMTE-LibrarianManagement), LanServiceManager lifecycle
 ├── adapters/
-│   └── librarian_admin_adapter.py       # LibrarianAdminAdapter (50 own @Slots + 7 SettingsAdapterMixin @Slots)
+│   ├── librarian_admin_adapter.py       # LibrarianAdminAdapter facade (463L; inherits mixins + SettingsAdapterMixin)
+│   ├── adapter_helpers.py               # _json_result, _json_list, sync/transfer serializers, _IsbnWorkerSignals
+│   ├── catalog_mixin.py                 # CatalogAdapterMixin (catalog/category/barcode/label PDF slots)
+│   ├── circulation_mixin.py             # CirculationAdapterMixin (loan/return/renew/history/fine slots)
+│   └── lan_config_mixin.py              # LanConfigAdapterMixin (LAN info/config/live-apply slots)
 └── qml/
     ├── Main.qml                         # SidebarNav + StackLayout (0..8) + orchestration helpers
     ├── components/
@@ -47,9 +51,9 @@ apps/librarian_management_app/
     │   ├── LanServerSettingsView.qml    # Stack 2: Wraps SettingsLanServerCard
     │   ├── StudentSyncView.qml          # Stack 3: Student import/sync (.xlsx/.sqlite) + snapshot export
     │   ├── BookTransferSettingsView.qml # Stack 4: Wraps DatabaseTransferCard
-    │   ├── BarcodeGeneratorView.qml     # Stack 6: Add Book / Category CRUD / Inventory (misleading name)
-    │   ├── BookInventoryRightPane.qml   # Right pane embedded in BarcodeGeneratorView (preview, grid, categories)
-    │   └── CategoryManagementView.qml   # Stack 7: Printable Barcode PDF Sheet Studio (misleading name)
+    │   ├── BookRegistrationView.qml     # Stack 6: Add Book / Category CRUD / Inventory (formerly BarcodeGeneratorView.qml)
+    │   ├── BookInventoryRightPane.qml   # Right pane embedded in BookRegistrationView (preview, grid, categories)
+    │   └── BarcodePrintStudioView.qml   # Stack 7: Printable Barcode PDF Sheet Studio (formerly CategoryManagementView.qml)
     └── dialogs/
         ├── BookActionDialogs.qml        # addBook, addCopies, barcodeConfirm, deleteBook (+ wraps EditBookDialog)
         ├── EditBookDialog.qml           # Metadata editing + copy count steppers/adjustments
@@ -84,13 +88,13 @@ apps/librarian_management_app/
   - `subTabFines` (`FinesManagementView.qml`): `listFines`, `payFine`.
 - Checkout blocks non-`active` students, unpaid fines above threshold, and max concurrent loans (see [[wiki/services/library-services|Library Services]]).
 
-### 3.3 Book Registration, Live Preview & Inventory (`BarcodeGeneratorView.qml` + `BookInventoryRightPane.qml`, Stack 6)
-- Despite its filename, **Stack 6 is the Add Book / Category CRUD / Inventory page**:
-  - **Left card**: Register new book or add copies to existing book (`previewBarcodes`, `checkBookByIsbn`, `fetchIsbnMetadata`, `addBook`, `addCopies`). Clears form and returns focus to ISBN field after save for continuous barcode-gun scanning.
+### 3.3 Book Registration, Live Preview & Inventory (`BookRegistrationView.qml` + `BookInventoryRightPane.qml`, Stack 6)
+- Renamed from `BarcodeGeneratorView.qml` in Wave 5 (all internal `objectName`s preserved):
+  - **Left card**: Register new book or add copies to existing book (`previewBarcodes`, `checkBookByIsbn`, async `fetchIsbnMetadataAsync` with `isbnBusyIndicator`, `addBook`, `addCopies`). Clears form and returns focus to ISBN field after save for continuous barcode-gun scanning.
   - **Right pane (`BookInventoryRightPane.qml`)**: Live incoming book & barcode sequence preview (`incomingBookPreviewCard`), searchable stock inventory grid (`inventoryBooksList` with inline add/edit/delete triggers), compact category CRUD strip (`addCategory` + `CategoryActionDialogs`), and `btnGoToPrintPage` jump to Stack 7.
 
-### 3.4 Printable Barcode PDF Studio (`CategoryManagementView.qml`, Stack 7)
-- Despite its filename, **Stack 7 is the Dedicated Barcode Printout Generator**:
+### 3.4 Printable Barcode PDF Studio (`BarcodePrintStudioView.qml`, Stack 7)
+- Renamed from `CategoryManagementView.qml` in Wave 5 (all internal `objectName`s preserved):
   - Search books and filter by category (`listCategories`, `getBooksWithBarcodes`).
   - Live metrics: `selectedBooksCountText`, `selectedStickersCountText`, `estimatedPagesText` (24 stickers per A4 sheet, 3×8).
   - Exports selective or full A4 PDF sheets via `exportLabelsPdf(barcodes_json, "")` (`_attach_book_titles` attaches titles from SQLite; excludes `retired`/`disposed` copies) and opens the PDF with `openLocalFile()`. See [[wiki/services/isbn-and-barcode|ISBN & Barcode Label Services]].
@@ -118,23 +122,18 @@ apps/librarian_management_app/
 - `AuditLogView.qml` (Stack 5) shows Activity Log (`getActivityLogs`) and System/Crash Logs (`SystemLogPanel`).
 
 ### 3.9 Adapter, Crash Guards & Logging (`LibrarianAdminAdapter`)
-- Inherits `SettingsAdapterMixin` (`log_app_name = "SMTE-LibrarianManagement"`); exposes **50** own `@Slot`s + **7** mixin `@Slot`s, all wrapped with `@safe_slot_*` (verified by `tests/test_adapter_crash_guards.py`). No `@Property` declarations.
+- Facade in `librarian_admin_adapter.py` (463L) inheriting `SettingsAdapterMixin` (`log_app_name = "SMTE-LibrarianManagement"`), `CatalogAdapterMixin` (`catalog_mixin.py`), `CirculationAdapterMixin` (`circulation_mixin.py`), and `LanConfigAdapterMixin` (`lan_config_mixin.py`), backed by `adapter_helpers.py`. Preserves **100% `@Slot`/`@Signal` parity**, all wrapped with `@safe_slot_*` (verified by `tests/test_adapter_crash_guards.py`). No `@Property` declarations.
 - **Signals**: `isbnLookupStarted()`, `isbnLookupCompleted(str)`, `chulabookCheckStarted()`, `chulabookCheckCompleted(str)`.
-- **Path guards**: `_validate_input_path` / `_validate_output_path` reject symlinks, NUL bytes, bad extensions, missing parents, and active DB access; `_validate_output_path` auto-appends `allowed_exts[0]` (`b260b0c`). `openLocalFile` restricts opening to validated `.pdf` files via `QDesktopServices.openUrl(QUrl.fromLocalFile(...))`.
+- **Path guards & QML serialization**: Reuses `core.shared.path_validation` (`active_db_realpath`, `validate_input_path`, `validate_output_path` with explicit Thai `.xls` rejection); `_json_result`/`_json_list` enforce `_sanitize_for_qml` (`core.shared.qt_compat`). `openLocalFile` restricts opening to validated `.pdf` files via `QDesktopServices.openUrl(QUrl.fromLocalFile(...))`.
 - **Logging**: `smte.librarian` (app/adapter), `smte.lan` (LAN server/manager), `smte.qt` (Qt/QML warnings), `smte.crash` (unhandled exceptions & `faulthandler`).
 
 ---
 
 ## Known Caveats / Code Drift
-- **Swapped/misleading view filenames**:
-  - `BarcodeGeneratorView.qml` (Stack 6) is actually the **Add Book / Category CRUD / Inventory** page.
-  - `CategoryManagementView.qml` (Stack 7) is actually the **Printable Barcode Sheet PDF Generator**.
-- **Sync vs Async ISBN mismatch**: Both `BarcodeGeneratorView.qml:354` and `BookActionDialogs.qml:226` connect `Connections` to `onIsbnLookupCompleted`, yet both still invoke **synchronous** `librarianAdmin.fetchIsbnMetadata(rawIsbn)` instead of `fetchIsbnMetadataAsync`. `isbnLookupStarted`, `chulabookCheckStarted`, and `chulabookCheckCompleted` have zero QML handlers.
 - **`ReservationService` has zero adapter/QML slots**: Instantiated in `LibrarianAdminAdapter.__init__` and injected into `LoanService`, but no reservation UI or slots exist.
-- **Unused QML slots** (tests/CLI/API only): `getBook`, `markCopy`, `getCopyByBarcode`, `returnBook`, `renewLoan`, `getStudentBorrowHistory`, `getCopyBorrowHistory`, `previewSync`, `fetchIsbnMetadataAsync`, `getLanServerInfo`.
-- **Unused helpers in `main.py`**: `_start_lan_services`, `_stop_lan_services`, and imported `_parse_port` are unused (superseded by `_create_lan_manager`).
-- **`_sanitize_for_qml` gaps**: `listCategories`, `getBooksInCategory`, and `getCategories` return unsanitized dicts/lists; mutating slots (`addBook`, `addCopies`, `checkout`, `returnBook`, `returnByBarcode`, `renewLoan`, `updateBook`, `addCategory`, `renameCategory`, `deleteCategory`) pass `res.data` directly to `json.dumps`.
-- **Duplicated helpers**: `_active_db_realpath`, `_validate_input_path`, `_validate_output_path`, and `setAppFont` duplicate Student adapter / `SettingsAdapterMixin` code.
+- **Unused QML slots** (tests/CLI/API only): `getBook`, `markCopy`, `getCopyByBarcode`, `returnBook`, `renewLoan`, `getStudentBorrowHistory`, `getCopyBorrowHistory`, `previewSync`, `getLanServerInfo`.
+- **Unused helpers in `main.py`**: `_start_lan_services` and `_stop_lan_services` are unused (superseded by `_create_lan_manager`). `_parse_port` is still retained because `tests/test_librarian_lan.py` and `core/network/lan_manager.py` reference it.
+- **Signals without QML handlers**: `isbnLookupStarted`, `chulabookCheckStarted`, and `chulabookCheckCompleted` have zero QML handlers (`onIsbnLookupCompleted` is wired in `BookRegistrationView.qml` and `BookActionDialogs.qml`).
 
 ## Related Pages
 - [[wiki/index|Wiki Index]]

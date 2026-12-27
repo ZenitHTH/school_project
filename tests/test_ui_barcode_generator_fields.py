@@ -48,7 +48,7 @@ def _check_field_contrast_and_padding(item, name: str, min_h: int, min_pad: int)
 
 def test_barcode_generator_fields_height_and_contrast(qapp):
     """Verify BarcodeGeneratorView inputs have >=38px height, >=10px padding, and contrast."""
-    _engine, root = _load_view("apps/librarian_management_app/qml/views/BarcodeGeneratorView.qml")
+    _engine, root = _load_view("apps/librarian_management_app/qml/views/BookRegistrationView.qml")
     field_names = [
         "genBookTitle",
         "genBookAuthor",
@@ -119,7 +119,7 @@ def test_student_detail_and_sync_views_inputs(qapp):
 
 def test_barcode_fields_adversarial_scaling(qapp):
     """Verify fields stay >= 38px at tiny font size (5px) and expand at large font size (22px)."""
-    _engine, root = _load_view("apps/librarian_management_app/qml/views/BarcodeGeneratorView.qml")
+    _engine, root = _load_view("apps/librarian_management_app/qml/views/BookRegistrationView.qml")
     try:
         title_inp = root.findChild(object, "genBookTitle")
 
@@ -143,7 +143,7 @@ def test_barcode_fields_adversarial_scaling(qapp):
 
 def test_barcode_generator_buttons_and_combo_dimensions(qapp):
     """Verify btnFetchIsbn and genCategoryCombo match input field heights."""
-    _engine, root = _load_view("apps/librarian_management_app/qml/views/BarcodeGeneratorView.qml")
+    _engine, root = _load_view("apps/librarian_management_app/qml/views/BookRegistrationView.qml")
     btn_fetch = root.findChild(object, "btnFetchIsbn")
     isbn_inp = root.findChild(object, "genBookIsbn")
     assert btn_fetch.property("implicitHeight") == isbn_inp.property("implicitHeight")
@@ -178,7 +178,7 @@ def test_no_isbn_checkbox_locks_field(qapp):
          "chkNoIsbnAdd", "newBookIsbn", "addBookStatusText"),
         ("apps/librarian_management_app/qml/dialogs/EditBookDialog.qml",
          "chkNoIsbnEdit", "editBookIsbnInput", None),
-        ("apps/librarian_management_app/qml/views/BarcodeGeneratorView.qml",
+        ("apps/librarian_management_app/qml/views/BookRegistrationView.qml",
          "chkNoIsbnGen", "genBookIsbn", "genStatusMessage"),
     ]
     for rel, chk_name, field_name, status_name in pairs:

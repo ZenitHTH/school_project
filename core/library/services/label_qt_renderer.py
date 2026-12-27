@@ -8,10 +8,15 @@ from typing import Callable, List, Optional, Tuple
 from PySide6.QtCore import QMarginsF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QPageLayout, QPageSize, QPainter, QPdfWriter, QPen
 
-_PAGE_W = 595.28
-_PAGE_H = 841.89
-_MARGIN = 24.0
-_PADDING = 4.0
+from core.library.services.label_service import (
+    CELL_PADDING_PT as _PADDING,
+    PAGE_HEIGHT_PT as _PAGE_H,
+    PAGE_MARGIN_PT as _MARGIN,
+    PAGE_WIDTH_PT as _PAGE_W,
+    TITLE_LINE_GAP_PT,
+    TITLE_SIZE_SPECS,
+    TITLE_ZONE_H_PT,
+)
 
 
 def _ensure_qt_app() -> None:
@@ -70,7 +75,8 @@ def _wrap_tokens(tokens: Tuple[str, ...], fm: QFontMetricsF, max_w: float, max_l
 
 def _build_title_metrics(max_lines: int = 4) -> List[Tuple[float, int, QFontMetricsF]]:
     specs: List[Tuple[float, int, QFontMetricsF]] = []
-    for pt_size, limit in ((7.5, 1), (6.5, 2), (6.0, 3), (5.5, max_lines)):
+    for pt_size, limit in TITLE_SIZE_SPECS:
+        limit = max_lines if limit == 4 else limit
         font = QFont()
         font.setPointSizeF(pt_size)
         specs.append((pt_size, limit, QFontMetricsF(font)))
@@ -121,13 +127,13 @@ def _draw_qt_label_cell(
 
     # 2. Fixed top title zone (32pt tall); vertically center 1..4 wrapped lines inside it
     title_zone_y = cell_y + _PADDING + 1.5
-    title_zone_h = 32.0
+    title_zone_h = TITLE_ZONE_H_PT
     if title:
         title_lines, pt_size = _fit_title_lines(title, inner_w, metrics=title_metrics)
         title_font = QFont()
         title_font.setPointSizeF(pt_size)
         painter.setFont(title_font)
-        line_h = pt_size + 2.2
+        line_h = pt_size + TITLE_LINE_GAP_PT
         block_h = len(title_lines) * line_h
         start_y = title_zone_y + max(0.0, (title_zone_h - block_h) / 2.0)
         for i, line in enumerate(title_lines):

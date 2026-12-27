@@ -218,7 +218,7 @@ def test_ui_isbn_views_use_async_lookup():
     from pathlib import Path
 
     for rel in (
-        "apps/librarian_management_app/qml/views/BarcodeGeneratorView.qml",
+        "apps/librarian_management_app/qml/views/BookRegistrationView.qml",
         "apps/librarian_management_app/qml/dialogs/BookActionDialogs.qml",
     ):
         src = Path(rel).read_text(encoding="utf-8")

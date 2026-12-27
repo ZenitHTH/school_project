@@ -54,7 +54,9 @@ function applyHeightScale(obj, factor) {
     try {
         var baseH = baseHeights.get(obj);
         obj.implicitHeight = Math.max(baseH, Math.round(baseH * factor));
-    } catch (e) {}
+    } catch (e) {
+        console.debug("Typography height scale skipped:", e);
+    }
 }
 
 function applyPlaceholderDefaults(obj) {
@@ -73,7 +75,9 @@ function applyPlaceholderDefaults(obj) {
         if (obj.background && (obj.background.implicitHeight === undefined || obj.background.implicitHeight < obj.implicitHeight)) {
             obj.background.implicitHeight = obj.implicitHeight;
         }
-    } catch (e) {}
+    } catch (e) {
+        console.debug("Typography placeholder defaults skipped:", e);
+    }
 }
 
 function applyToNode(obj, config) {

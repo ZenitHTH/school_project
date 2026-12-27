@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "Theme.js" as Theme
+import "AdapterHelper.js" as AdapterHelper
 
 Rectangle {
     id: clientCardRoot
@@ -21,7 +22,7 @@ Rectangle {
     property string statusFeedback: ""
 
     property alias lanClientStatusBadge: lanClientStatusBadge
-    property alias lanClientStatusBadgeText: lanClientStatusBadgeText
+    property alias lanClientStatusBadgeText: lanClientStatusBadge.label
     property alias btnRefreshClientStatus: btnRefreshClientStatus
     property alias lanClientInfoBox: lanClientInfoBox
     property alias lanClientEndpointText: lanClientEndpointText
@@ -116,22 +117,20 @@ Rectangle {
                 font.bold: true; font.pixelSize: 16; color: Theme.textStrong
                 wrapMode: Text.Wrap; Layout.fillWidth: true
             }
-            Rectangle {
-                id: lanClientStatusBadge; objectName: "lanClientStatusBadge"; radius: 12
+            StatusBadge {
+                id: lanClientStatusBadge
+                objectName: "lanClientStatusBadge"
                 Layout.maximumWidth: Math.max(140, clientLayout.width * 0.45)
-                implicitWidth: Math.min(lanClientStatusBadgeText.implicitWidth + 24, Layout.maximumWidth)
-                implicitHeight: Math.max(28, Math.round(lanClientStatusBadgeText.implicitHeight + 12)); height: implicitHeight
-                color: clientCardRoot.connectionMode === "local" ? Theme.accentSurface : (clientCardRoot.clientConnected ? Theme.successBackground : Theme.errorBackground)
-                border.color: clientCardRoot.connectionMode === "local" ? Theme.borderLightBlue : (clientCardRoot.clientConnected ? Theme.successBorder : Theme.errorBorder)
-                border.width: 1
-                Text {
-                    id: lanClientStatusBadgeText; objectName: "lanClientStatusBadgeText"
-                    anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12
-                    horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight
-                    font.bold: true; font.pixelSize: 12
-                    color: clientCardRoot.connectionMode === "local" ? Theme.accentDeep : (clientCardRoot.clientConnected ? Theme.successText : Theme.errorText)
-                    text: clientCardRoot.connectionMode === "local" ? "● โหมดในเครื่อง (Local)" : (clientCardRoot.clientConnected ? "● เชื่อมต่อแล้ว (Connected)" : "✕ ไม่สามารถเชื่อมต่อ (Disconnected)")
-                }
+                minHeight: 28
+                verticalPadding: 6
+                horizontalPadding: 12
+                fontSize: 12
+                backgroundColor: clientCardRoot.connectionMode === "local" ? Theme.accentSurface : (clientCardRoot.clientConnected ? Theme.successBackground : Theme.errorBackground)
+                borderColor: clientCardRoot.connectionMode === "local" ? Theme.borderLightBlue : (clientCardRoot.clientConnected ? Theme.successBorder : Theme.errorBorder)
+                borderWidth: 1
+                textColor: clientCardRoot.connectionMode === "local" ? Theme.accentDeep : (clientCardRoot.clientConnected ? Theme.successText : Theme.errorText)
+                text: clientCardRoot.connectionMode === "local" ? "● โหมดในเครื่อง (Local)" : (clientCardRoot.clientConnected ? "● เชื่อมต่อแล้ว (Connected)" : "✕ ไม่สามารถเชื่อมต่อ (Disconnected)")
+                label.objectName: "lanClientStatusBadgeText"
             }
             StyledButton { id: btnRefreshClientStatus; objectName: "btnRefreshClientStatus"; variant: StyledButton.Neutral; text: "🔄 ตรวจสอบ"; onClicked: clientCardRoot.refreshFromAdapter() }
         }

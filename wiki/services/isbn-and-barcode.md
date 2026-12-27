@@ -2,6 +2,8 @@
 owners:
   - core/library/services/isbn_service.py
   - core/library/services/isbn_providers.py
+  - core/library/services/isbn_http.py
+  - core/library/services/isbn_parsers.py
   - core/library/services/primo_title_cleaner.py
   - core/library/services/seed_detail_parser.py
   - core/library/services/chulabook_service.py
@@ -19,7 +21,7 @@ tests:
   - tests/test_ui_isbn_scanning.py
   - tests/test_ui_chulabook_detection.py
   - tests/test_ui_barcode_generator_fields.py
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # ISBN Lookup & Barcode Label Services
@@ -40,7 +42,7 @@ flowchart TD
     Norm -- "Invalid" --> ErrFail["Err('cannot fetch data')"]
     Norm -- "Valid" --> Books["Query books table (active DESC, book_id DESC)"]
     Books -- "Hit" --> OkLocal["Ok(metadata)"]
-    Books -- "Miss" --> Cache["Query lazy isbn_cache table"]
+    Books -- "Miss" --> Cache["Query isbn_cache table (0012)"]
     Cache -- "Hit" --> OkLocal
     Cache -- "Miss" --> Pool["ThreadPoolExecutor(max_workers=2) + _wait_for_future"]
     Pool --> P1["1. NLT Primo VE (<=2.5s)"]
@@ -57,8 +59,8 @@ flowchart TD
     P5 -- "Miss" --> ErrFail
 ```
 
-### Local Lookup & Lazy `isbn_cache`
-- **`_init_cache_table()`**: Runs automatically in `IsbnLookupService.__init__`, executing `CREATE TABLE IF NOT EXISTS isbn_cache (isbn TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT, publisher TEXT, published_year TEXT, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`. Because it is created lazily outside migrations, see [[wiki/database/schema|Database Schema]] for schema notes.
+### Local Lookup & `isbn_cache` (Migration `0012`)
+- **`_init_cache_table()`**: `isbn_cache` DDL is now tracked in `data/migrations/0012_isbn_cache.sql` (see [[wiki/database/schema|Database Schema]]). `IsbnLookupService.__init__` keeps an idempotent `CREATE TABLE IF NOT EXISTS isbn_cache (...)` fallback for unmigrated in-memory test DBs.
 - **`_lookup_local(isbn)`**:
   1. `_query_books_table(isbn)` checks the authoritative `books` table first (`UPPER(REPLACE(REPLACE(isbn, '-', ''), ' ', '')) = ? AND title IS NOT NULL AND title != '' ORDER BY active DESC, book_id DESC LIMIT 1`) so librarian edits are never shadowed by stale cache entries.
   2. `_query_cache(isbn)` falls back to `isbn_cache`.
@@ -68,9 +70,12 @@ flowchart TD
 
 ---
 
-## 2. Remote Providers & Parsers (`isbn_providers.py`)
+## 2. Remote Providers & Parsers (`isbn_providers.py`, `isbn_http.py`, `isbn_parsers.py`)
 
-`core/library/services/isbn_providers.py` chains five providers in `fetch_remote_providers(isbn, timeout=5.0)`:
+In Wave 5, `isbn_providers.py` (277L) was split into focused modules while preserving **100% `__all__` public re-exports** and monkeypatch-safe module globals:
+- **`core/library/services/isbn_http.py`** (156L): HTTP transport (`_http_get_text`, `_fetch_json`, `_fetch_text`, `_fetch_with_retry`), SSRF `_NoRedirectHandler`, `_MAX_HTTP_BYTES` cap, `_validate_provider_id`, and ISBN validators (`is_arabic_isbn`, `is_valid_isbn`, `normalize_isbn`).
+- **`core/library/services/isbn_parsers.py`** (180L): Pure response parsers (`parse_nlt_primo_json`, `parse_seed_product`, `parse_openlibrary_json`, `parse_chulabook_products`, `parse_chulabook_detail`, `parse_nain_search_items`, `parse_nain_product_ld`).
+- **`core/library/services/isbn_providers.py`** (277L): Chains five providers in `fetch_remote_providers(isbn, timeout=5.0)`:
 
 | # | Provider | Endpoint & Budget | Parser / Helper | Notes |
 | --- | --- | --- | --- | --- |
@@ -117,6 +122,7 @@ flowchart TD
   - `_wrap_ascii_title`: fits 1–4 lines stepping `(7.5, 1)`, `(6.5, 2)`, `(6.0, 3)`, `(5.5, 4)` pt using `_HELVETICA_BOLD_WIDTHS`, truncating overflow with `...` inside a fixed `32.0 pt` top title zone.
   - `_render_label_cell` + `_assemble_pdf_document`: emits vector PDF 1.4 rectangles (`re f`), dashed cut lines (`[3 3] 0 d`), escaped literals (`_escape_pdf_literal`), Helvetica-Bold `/F1`, xref table, and trailer.
 - **Unicode / Thai Path (`label_qt_renderer.py`)**:
+  - Imports and reuses the shared A4/title sizing constants (`PAGE_WIDTH_PT`, `PAGE_HEIGHT_PT`, `PAGE_MARGIN_PT`, `CELL_PADDING_PT`, `TITLE_ZONE_H_PT`, `TITLE_LINE_GAP_PT`, `TITLE_SIZE_SPECS`) from `label_service.py` (Wave 5).
   - Triggered automatically whenever `_has_non_ascii_title(items)` finds any `ord(ch) > 126` in a title.
   - Delegates to `export_label_sheet_qt_pdf(items, output_path, cols, rows, _encode_code128_b_bits)`.
   - `_ensure_qt_app()` creates an offscreen `QGuiApplication` (`QT_QPA_PLATFORM=offscreen`) when running headless.
@@ -130,10 +136,9 @@ flowchart TD
 
 ## 5. Known Caveats / Code Drift
 
-- **Sync vs Async ISBN Lookup in QML**: `LibrarianAdminAdapter` implements an asynchronous `fetchIsbnMetadataAsync` helper (`librarian_admin_adapter.py:743`), yet both `BarcodeGeneratorView.qml:354` and `BookActionDialogs.qml:226` still call the synchronous `librarianAdmin.fetchIsbnMetadata(rawIsbn)` slot, which can briefly block the UI thread during slow remote timeouts. See [[wiki/apps/librarian-management-app|Librarian Management App]].
-- **Lazy Schema Creation**: `isbn_cache` is created at runtime by `IsbnLookupService._init_cache_table()` rather than by a numbered SQL migration in `data/migrations/`.
 - **Chulabook Missing Publisher**: `api.chulabook.com` returns `pbls_code` with no publisher name, so `parse_chulabook_detail` intentionally emits `publisher: ""`.
 - **Result API Split**: `isbn_service.py` and `chulabook_service.py` return `Ok`/`Err` (`.is_err()`/`.unwrap()`), whereas `catalog_service.py`, `loan_service.py`, `fine_service.py`, and `reservation_service.py` use `Result.success`/`Result.fail` (`.ok`/`.data`).
+- *(Resolved in Wave 4 / Wave 5: `BookRegistrationView.qml` — formerly `BarcodeGeneratorView.qml` — and `BookActionDialogs.qml` now invoke async `fetchIsbnMetadataAsync` with `BusyIndicator` wired to `onIsbnLookupCompleted`; `isbn_cache` DDL moved into `data/migrations/0012_isbn_cache.sql`.)*
 
 ---
 

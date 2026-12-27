@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../../../common_qml"
+import "../../../common_qml/AdapterHelper.js" as AdapterHelper
 
 Item {
     id: root
@@ -38,13 +39,11 @@ Item {
 
     function _defaultAcademicYearBe() {
         if (typeof studentAdmin !== "undefined" && studentAdmin && typeof studentAdmin.getLatestEnrollmentTerm === "function") {
-            try {
-                var term = JSON.parse(studentAdmin.getLatestEnrollmentTerm())
-                if (term && term.academic_year) {
-                    var ce = term.academic_year > 2400 ? (term.academic_year - 543) : term.academic_year
-                    return ce + 543
-                }
-            } catch (e) {}
+            var term = AdapterHelper.safeParseJson(studentAdmin.getLatestEnrollmentTerm(), null, "StudentActionDialogs._defaultAcademicYearBe")
+            if (term && term.academic_year) {
+                var ce = term.academic_year > 2400 ? (term.academic_year - 543) : term.academic_year
+                return ce + 543
+            }
         }
         return (new Date()).getFullYear() + 543
     }

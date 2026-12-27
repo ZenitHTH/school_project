@@ -6,7 +6,7 @@ owners:
   - launcher.py
   - core/shared/result.py
   - core/shared/result_guards.py
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # School Project Architecture Overview
@@ -20,12 +20,12 @@ flowchart TD
         SM_UI["Student Management App\n(apps/student_management_app/qml)"]
         LM_UI["Librarian Management App\n(apps/librarian_management_app/qml)"]
         BA_UI["Booth Kiosk App\n(apps/booth_app/qml)"]
-        CQ["apps/common_qml/\n(Shared Widgets, Theme.js, Typography.js)"]
+        CQ["apps/common_qml/\n(Shared Widgets, Theme.js,\nTypography.js, AdapterHelper.js)"]
     end
 
     subgraph AD["UI Adapters Layer (Qt @Slot / @safe_slot_*)"]
         SM_AD["StudentAdminAdapter\n(+ roster_import_helper)"]
-        LM_AD["LibrarianAdminAdapter"]
+        LM_AD["LibrarianAdminAdapter\n(+ catalog/circulation/lan_config mixins)"]
         BA_AD["BoothAdapter\n(LAN client or legacy SQLite)"]
         MIX["SettingsAdapterMixin\n(settings + diagnostics slots)"]
     end
@@ -39,19 +39,19 @@ flowchart TD
         STU["core/student/\n(StudentService, EnrollmentService,\nstudent_sync_*)"]
         IMP["core/importers/\n(xlsx_validator, roster_parser,\nsnapshot_extractor, xlsx_diff_importer, build_db)"]
         LIB["core/library/\n(CatalogService, LoanService, FineService,\nReservationService, book_transfer_service)"]
-        ISBN["ISBN & Labels\n(IsbnLookupService, chulabook_service,\nlabel_service, label_qt_renderer)"]
+        ISBN["ISBN & Labels\n(IsbnLookupService, isbn_{http,parsers,providers},\nchulabook_service, label_service, label_qt_renderer)"]
     end
 
     subgraph SHARED["Shared Infrastructure (core/shared/)"]
-        RES["result.py + result_guards.py"]
+        RES["result.py + result_guards.py +\npath_validation.py"]
         LOG["app_logging.py + crash_hooks.py +\nlog_diagnostics.py + log_service.py"]
-        SET["settings_service.py + version.py + mock_qt.py"]
+        SET["settings_service.py + version.py +\nqt_compat.py (mock_qt shim)"]
         DBT["db_transfer/\n(manifest, sqlite_io, xlsx_io, backup)"]
     end
 
     subgraph DATA["Data & Persistence Layer (data/)"]
-        REPOS["data/repositories/* (7 repos) +\ndata/sync/{export,diff,apply}.py"]
-        DB["data/db.py + data/migrate.py +\ndata/paths.py (migrations 0001..0011)"]
+        REPOS["data/repositories/* (book_repo split) +\ndata/sync/{export,diff,apply}.py"]
+        DB["data/db.py + data/migrate.py +\ndata/paths.py (migrations 0001..0012)"]
         SDB[("student.sqlite")]
         SNAP[("snapshot.sqlite /\n.xlsx / db_transfer")]
         LDB[("library.sqlite\n(check_same_thread=False + db_lock)")]
@@ -113,7 +113,7 @@ flowchart TD
 
 ## 2. Key Design Principles
 1. **Single Source of Truth**: Student master data originates in Student Management and syncs to Library via [[wiki/services/sync-service|Unified Student Sync & Snapshot Export]].
-2. **Crash-Proof QML**: Adapters sanitize database rows with `_sanitize_for_qml` (`core/shared/mock_qt.py`) to prevent null-role crashes and undefined bindings in QML.
+2. **Crash-Proof QML**: Adapters sanitize database rows with `_sanitize_for_qml` (`core/shared/qt_compat.py`, re-exported via `core/shared/mock_qt.py`) to prevent null-role crashes and undefined bindings in QML.
 3. **Rust-Style `Result[T, E]` & Crash Guards**: Public `Result` service functions use `@catch_result` (55/55) and Qt adapter `@Slot`s use `@safe_slot_*` (85/85) via `core/shared/result_guards.py` — see [[wiki/architecture/result-type|Rust-Style Result Type & Crash Guards]].
 4. **Offline-First & Air-Gapped**: Core registry, circulation, and student sync work 100% offline; remote ISBN metadata providers fail softly when offline — see [[wiki/services/isbn-and-barcode|ISBN & Barcode Label Services]].
 5. **Cross-App Observability**: Rotating `app.log`, `faulthandler` `crash.log`, Qt/QML hooks, and in-app diagnostics panels across all three apps — see [[wiki/architecture/logging-and-diagnostics|Logging, Crash Capture & System Diagnostics]].

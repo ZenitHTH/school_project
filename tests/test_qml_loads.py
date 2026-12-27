@@ -148,7 +148,6 @@ def test_common_qml_components_load(qapp):
         "AuditLogView.qml",
         "FirstLaunchDialog.qml",
         "SettingsView.qml",
-        "BundledFonts.qml",
         "SettingsPreviewCard.qml",
         "SettingsControlsCard.qml",
         "SettingsHeader.qml",
@@ -161,6 +160,11 @@ def test_common_qml_components_load(qapp):
         "SettingsLanClientCard.qml",
         "DatabaseTransferCard.qml",
         "SystemLogPanel.qml",
+        "StatusBadge.qml",
+        "SurfaceCard.qml",
+        "LabeledField.qml",
+        "EmptyStateView.qml",
+        "AppFileDialog.qml",
     ]
 
     try:
@@ -199,7 +203,6 @@ def test_common_qml_module_import(qapp):
         AuditLogView { id: audit }
         FirstLaunchDialog { id: dialog }
         SettingsView { id: settings }
-        BundledFonts { id: fonts }
         SettingsPreviewCard { id: preview }
         SettingsControlsCard { id: controls }
         SettingsHeader { id: header }
@@ -211,6 +214,11 @@ def test_common_qml_module_import(qapp):
         SettingsLanClientCard { id: lanClientCard }
         DatabaseTransferCard { id: dbTransferCard }
         SystemLogPanel { id: sysLogPanel }
+        StatusBadge { id: statusBadge; text: "OK" }
+        SurfaceCard { id: surfaceCard }
+        LabeledField { id: labeledField; labelText: "Label" }
+        EmptyStateView { id: emptyStateView; titleText: "Empty" }
+        AppFileDialog { id: appFileDialog; defaultSuffix: "xlsx" }
         StyledDialog { id: styledDialog; objectName: "styledDialog"; standardButtons: Dialog.Ok | Dialog.Cancel }
         StyledDialog { id: styledDialogNoButtons; objectName: "styledDialogNoButtons"; standardButtons: Dialog.NoButton }
     }

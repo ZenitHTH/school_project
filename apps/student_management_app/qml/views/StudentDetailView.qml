@@ -176,23 +176,17 @@ Rectangle {
                         elide: Text.ElideRight
                         Layout.fillWidth: true
                     }
-                    Rectangle {
+                    StatusBadge {
                         id: detailStatusBadge
                         objectName: "detailStatusBadge"
-                        implicitHeight: Math.max(26, Math.round(detailStatusTxt.implicitHeight + 6))
-                        height: implicitHeight
-                        clip: true
-                        radius: 13
-                        Layout.preferredWidth: Math.max(80, Math.round(detailStatusTxt.implicitWidth + 24))
-                        color: (root.selectedStudent && (!root.selectedStudent.status || root.selectedStudent.status === "active")) ? "#dcfce7" : (root.selectedStudent && root.selectedStudent.status === "on_leave" ? "#fef9c3" : (root.selectedStudent && root.selectedStudent.status === "transferred_out" ? "#fee2e2" : "#f1f5f9"))
-                        Text {
-                            id: detailStatusTxt
-                            anchors.centerIn: parent
-                            text: root.selectedStudent ? ((!root.selectedStudent.status || root.selectedStudent.status === "active") ? "ปกติ" : (root.selectedStudent.status === "on_leave" ? "พักการเรียน" : (root.selectedStudent.status === "transferred_out" ? "จำหน่าย" : root.selectedStudent.status))) : ""
-                            color: (root.selectedStudent && (!root.selectedStudent.status || root.selectedStudent.status === "active")) ? "#166534" : (root.selectedStudent && root.selectedStudent.status === "on_leave" ? "#854d0e" : (root.selectedStudent && root.selectedStudent.status === "transferred_out" ? "#991b1b" : "#475569"))
-                            font.pixelSize: Math.max(9, Math.round(11 * (window.fontScale || 1.0)))
-                            font.bold: true
-                        }
+                        minHeight: 26
+                        minWidth: 80
+                        verticalPadding: 3
+                        horizontalPadding: 12
+                        fontSize: Math.max(9, Math.round(11 * (window.fontScale || 1.0)))
+                        backgroundColor: (root.selectedStudent && (!root.selectedStudent.status || root.selectedStudent.status === "active")) ? "#dcfce7" : (root.selectedStudent && root.selectedStudent.status === "on_leave" ? "#fef9c3" : (root.selectedStudent && root.selectedStudent.status === "transferred_out" ? "#fee2e2" : "#f1f5f9"))
+                        text: root.selectedStudent ? ((!root.selectedStudent.status || root.selectedStudent.status === "active") ? "ปกติ" : (root.selectedStudent.status === "on_leave" ? "พักการเรียน" : (root.selectedStudent.status === "transferred_out" ? "จำหน่าย" : root.selectedStudent.status))) : ""
+                        textColor: (root.selectedStudent && (!root.selectedStudent.status || root.selectedStudent.status === "active")) ? "#166534" : (root.selectedStudent && root.selectedStudent.status === "on_leave" ? "#854d0e" : (root.selectedStudent && root.selectedStudent.status === "transferred_out" ? "#991b1b" : "#475569"))
                     }
                 }
 

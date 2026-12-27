@@ -2,12 +2,8 @@
 import os
 import sqlite3
 import sys
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
-from core.importers.aux_sheet_parser import (
-    extract_leave, extract_retentions, extract_room_changes,
-    extract_transfers_in, extract_transfers_out,
-)
 from core.importers.roster_parser import (
     FEMALE_PREFIXES, GRADE_SHEETS, MALE_PREFIXES, PREFIXES, SEM_RE, TITLE_RE, YEAR_RE,
     clean, clean_national_id, iter_grade_rows, normalize_date, split_name, to_int,
@@ -20,9 +16,7 @@ __all__ = [
     "GRADE_SHEETS", "PREFIXES", "MALE_PREFIXES", "FEMALE_PREFIXES",
     "TITLE_RE", "YEAR_RE", "SEM_RE", "clean", "split_name",
     "normalize_date", "to_int", "upsert_student", "parse_grade_sheet",
-    "parse_transfers_out", "parse_transfers_in", "parse_room_changes",
-    "parse_leave", "parse_retentions_69", "parse_retentions_68",
-    "parse_repeat_room", "extract_workbook_snapshot", "import_roster",
+    "extract_workbook_snapshot", "import_roster",
 ]
 _TABLES = ("retentions", "leave_of_absence", "transfers_in", "transfers_out", "room_changes", "enrollments", "students")
 
@@ -51,56 +45,6 @@ def parse_grade_sheet(ws, cur):
 
 
 _PARSE_GRADE_SHEET_ORIG = parse_grade_sheet
-
-
-def _insert_aux(cur, rows: List[Dict[str, Any]], hints, sql: str, cols: Tuple[str, ...]) -> None:
-    for sid, nid, name in hints:
-        upsert_student(cur, sid, nid, name, overwrite_name=False)
-    cur.executemany(sql, [tuple(r[c] for c in cols) for r in rows])
-
-
-def parse_transfers_out(ws, cur, source_sheet, header_rows):
-    rows, hints = extract_transfers_out(ws, source_sheet, header_rows, set(), {}, [])
-    _insert_aux(cur, rows, hints, "INSERT INTO transfers_out (student_id, room_at_transfer, destination_school, transfer_date, note, source_sheet) VALUES (?,?,?,?,?,?)",
-                ("student_id", "room_at_transfer", "destination_school", "transfer_date", "note", "source_sheet"))
-    cur.executemany("UPDATE students SET status='transferred_out' WHERE student_id=?", [(r["student_id"],) for r in rows])
-
-
-def parse_transfers_in(ws, cur):
-    rows, hints = extract_transfers_in(ws)
-    _insert_aux(cur, rows, hints, "INSERT INTO transfers_in (student_id, old_student_id, previous_school, transfer_date, room, note) VALUES (?,?,?,?,?,?)",
-                ("student_id", "old_student_id", "previous_school", "transfer_date", "room", "note"))
-
-
-def parse_room_changes(ws, cur):
-    rows, hints = extract_room_changes(ws, [])
-    _insert_aux(cur, rows, hints, "INSERT INTO room_changes (student_id, old_room, new_room, change_date, note) VALUES (?,?,?,?,?)",
-                ("student_id", "old_room", "new_room", "change_date", "note"))
-
-
-def parse_leave(ws, cur):
-    rows, hints = extract_leave(ws, {}, [])
-    _insert_aux(cur, rows, hints, "INSERT INTO leave_of_absence (student_id, grade_room_at_leave, leave_date, expected_return_date, note) VALUES (?,?,?,?,?)",
-                ("student_id", "grade_room_at_leave", "leave_date", "expected_return_date", "note"))
-    cur.executemany("UPDATE students SET status='on_leave' WHERE student_id=?", [(r["student_id"],) for r in rows])
-
-
-def parse_retentions_69(ws, cur, year):
-    rows, hints = extract_retentions(ws, 2, year, "69")
-    _insert_aux(cur, rows, hints, "INSERT INTO retentions (student_id, academic_year, new_class, entry_date, note) VALUES (?,?,?,?,?)",
-                ("student_id", "academic_year", "new_class", "entry_date", "note"))
-
-
-def parse_retentions_68(ws, cur, year):
-    rows, hints = extract_retentions(ws, 3, year, "68")
-    _insert_aux(cur, rows, hints, "INSERT INTO retentions (student_id, academic_year, old_class, new_class, note) VALUES (?,?,?,?,?)",
-                ("student_id", "academic_year", "old_class", "new_class", "note"))
-
-
-def parse_repeat_room(ws, cur):
-    rows, hints = extract_retentions(ws, 2, None, "repeat")
-    _insert_aux(cur, rows, hints, "INSERT INTO retentions (student_id, new_class, entry_date, note) VALUES (?,?,?,?)",
-                ("student_id", "new_class", "entry_date", "note"))
 
 
 def _write_snapshot(cur, snap: Dict[str, Any]) -> None:

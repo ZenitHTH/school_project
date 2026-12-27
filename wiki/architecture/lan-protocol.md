@@ -14,7 +14,7 @@ tests:
   - tests/test_booth_adapter_lan.py
   - tests/test_booth_settings_and_switch_ui.py
   - tests/test_ui_booth.py
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # LAN Protocol (`core/network/`)
@@ -65,7 +65,7 @@ sequenceDiagram
 - **Authentication**: Every `GET` and `POST` request (including `/api/health`) checks `X-Booth-Token` against `ctx.token` via `hmac.compare_digest`. Missing/invalid token returns `401 {"ok": false, "error": "Unauthorized"}`.
 - **Body Limit**: `POST` bodies enforce `_MAX_BODY_BYTES = 65536` (`413` if exceeded, `400` for empty/invalid JSON or non-object payload).
 - **Concurrency**: All SQLite queries and service calls run inside `with self.db_lock:`.
-- **Serialization**: Outputs pass through `core.shared.mock_qt._sanitize_for_qml`.
+- **Serialization**: Outputs pass through `core.shared.qt_compat._sanitize_for_qml` (re-exported via `core.shared.mock_qt`).
 - **Status Codes**: Protocol/auth/routing/body-validation errors return `400`/`401`/`404`/`413`/`500`. Business-logic errors (e.g., copy not found, checkout refused) return HTTP **`200`** with `{"ok": false, "data": {}, "error": "..."}`.
 - **List Wrapper (`_list_payload`)**: List endpoints always return `{"ok": true, "data": [...]}` (on internal service failure, logs a warning and returns `[]`).
 

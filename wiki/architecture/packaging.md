@@ -3,6 +3,7 @@ owners:
   - launcher.py
   - VERSION
   - core/shared/version.py
+  - core/shared/qt_compat.py
   - core/shared/mock_qt.py
   - apps/common_linux_env.py
   - packaging/student_management.spec
@@ -21,7 +22,7 @@ tests:
   - tests/test_linux_env.py
   - tests/test_bundled_fonts.py
   - tests/test_version_bump.py
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # Cross-Platform Desktop Packaging (`packaging/` & `.github/workflows/`)
@@ -45,7 +46,7 @@ Each app has a unified cross-platform spec file:
 1. **Version File**: `('../VERSION', '.')` read at build time into `APP_VERSION` (used for macOS `BUNDLE(..., version=APP_VERSION)`).
 2. **Common QML Library**: `('../apps/common_qml/*.qml', 'apps/common_qml')`, `('../apps/common_qml/*.js', 'apps/common_qml')`, and `('../apps/common_qml/qmldir', 'apps/common_qml')` — see [[wiki/apps/common-qml|Common QML Components Library]].
 3. **Built-in Fonts**: `('../apps/common_qml/fonts/*', 'apps/common_qml/fonts')` ensuring Thai and system fonts (`Noto Sans Thai`, `TH Sarabun New`, `TH Sarabun`, `Tahoma`, `Sukhumvit Set`) work out-of-the-box without OS font installation.
-4. **Application Icons**: `('../assets/icons/*.png', 'assets/icons')`, plus platform-native `EXE(..., icon=...)` (`.ico` on Windows, `.png` elsewhere) and `BUNDLE(..., icon=...)` (`.icns` on macOS) generated from `assets/icons/{boothapp,librarianmanagement,studentmanagement}.svg` and applied at runtime via `core/shared/mock_qt.py` (`apply_app_icon()`).
+4. **Application Icons**: `('../assets/icons/*.png', 'assets/icons')`, plus platform-native `EXE(..., icon=...)` (`.ico` on Windows, `.png` elsewhere) and `BUNDLE(..., icon=...)` (`.icns` on macOS) generated from `assets/icons/{boothapp,librarianmanagement,studentmanagement}.svg` and applied at runtime via `core/shared/qt_compat.py` (`apply_app_icon()`, with `core/shared/mock_qt.py` kept as a backward-compatible re-export shim).
 5. **Local QML Assets**:
    - `student_management.spec`: `qml/*.qml`, `qml/views/*.qml`, `qml/dialogs/*.qml`
    - `librarian_management.spec`: `qml/*.qml`, `qml/components/*.qml`, `qml/views/*.qml`, `qml/dialogs/*.qml`

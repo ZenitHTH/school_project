@@ -6,7 +6,6 @@ AuditLogView 1.0 AuditLogView.qml
 SystemLogPanel 1.0 SystemLogPanel.qml
 FirstLaunchDialog 1.0 FirstLaunchDialog.qml
 SettingsView 1.0 SettingsView.qml
-BundledFonts 1.0 BundledFonts.qml
 SettingsPreviewCard 1.0 SettingsPreviewCard.qml
 SettingsControlsCard 1.0 SettingsControlsCard.qml
 SettingsHeader 1.0 SettingsHeader.qml
@@ -18,3 +17,8 @@ StyledComboBox 1.0 StyledComboBox.qml
 StyledButton 1.0 StyledButton.qml
 StyledDialog 1.0 StyledDialog.qml
 DatabaseTransferCard 1.0 DatabaseTransferCard.qml
+StatusBadge 1.0 StatusBadge.qml
+SurfaceCard 1.0 SurfaceCard.qml
+LabeledField 1.0 LabeledField.qml
+EmptyStateView 1.0 EmptyStateView.qml
+AppFileDialog 1.0 AppFileDialog.qml

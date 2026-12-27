@@ -137,7 +137,7 @@ def test_librarian_adapter_path_validation_and_secure_pdf_export(tmp_path, monke
 
 
 def test_qml_avoids_predictable_tmp_and_substring_url_parsing():
-    cat_qml = Path("apps/librarian_management_app/qml/views/CategoryManagementView.qml").read_text(encoding="utf-8")
+    cat_qml = Path("apps/librarian_management_app/qml/views/BarcodePrintStudioView.qml").read_text(encoding="utf-8")
     book_dlg_qml = Path("apps/librarian_management_app/qml/dialogs/BookActionDialogs.qml").read_text(encoding="utf-8")
     lib_main_qml = Path("apps/librarian_management_app/qml/Main.qml").read_text(encoding="utf-8")
     stu_main_qml = Path("apps/student_management_app/qml/Main.qml").read_text(encoding="utf-8")

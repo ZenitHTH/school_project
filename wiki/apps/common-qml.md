@@ -13,12 +13,12 @@ tests:
   - tests/test_placeholder_and_settings_persistence.py
   - tests/test_adversarial_settings_and_placeholders.py
   - tests/test_bundled_fonts.py
-last_synced: b260b0c
+last_synced: d995b7f
 ---
 
 # Common QML Components Library (`apps/common_qml/`)
 
-The `apps/common_qml/` module (`qmldir`, 20 entries + `Theme.js` + `Typography.js`) provides shared UI components reused across [[wiki/apps/student-management-app|Student Management]], [[wiki/apps/librarian-management-app|Librarian Management]], and [[wiki/apps/booth-app|Self-Service Booth]].
+The `apps/common_qml/` module (`qmldir`, 23 component entries + `Theme.js` + `Typography.js` + `AdapterHelper.js`) provides shared UI components reused across [[wiki/apps/student-management-app|Student Management]], [[wiki/apps/librarian-management-app|Librarian Management]], and [[wiki/apps/booth-app|Self-Service Booth]].
 
 ---
 
@@ -112,16 +112,27 @@ The `apps/common_qml/` module (`qmldir`, 20 entries + `Theme.js` + `Typography.j
 - `.pragma library` single theme-token source (surfaces, borders, text, accent, success, error).
 - Shared components reference `Theme.*`; individual app views may still contain local hex literals.
 
-### 1.15 `Typography.js`
+### 1.15 `StatusBadge.qml`, `SurfaceCard.qml`, `LabeledField.qml`, `EmptyStateView.qml`, `AppFileDialog.qml`
+- **`StatusBadge.qml`**: Dynamic-height rounded status pill (`text`, `backgroundColor`, `textColor`, `borderColor`, `borderWidth`, `fontSize`, `bold`, `horizontalPadding`, `verticalPadding`, `minHeight`, `minWidth`, `elideMode`, alias `label`). Adopted in `SettingsLanClientCard.qml` and `StudentDetailView.qml` (preserving existing `objectName`s).
+- **`SurfaceCard.qml`**: Dynamic-height bordered card container (`padding`, `cardColor`, `cardBorderColor`, `cardBorderWidth`, `contentItem`, default `contentData`) styled from `Theme.js`.
+- **`LabeledField.qml`**: Wrapped label + control slot layout (`labelText`, `labelColor`, `labelBold`, `labelFontSize`, alias `label`, default `contentData`). Adopted in `LanSettingsDialog.qml`.
+- **`EmptyStateView.qml`**: Centered empty-state card composing `SurfaceCard` (`iconText`, `titleText`, `descriptionText`, `titleFontSize`, `descriptionFontSize`, default `actionsData`).
+- **`AppFileDialog.qml`**: `FileDialog` wrapper exposing a unified `defaultSuffix` property. Adopted in `apps/student_management_app/qml/Main.qml` and `apps/librarian_management_app/qml/Main.qml`.
+
+### 1.16 `AdapterHelper.js`
+- Shared JS helper providing `getActiveAdapter()` (resolves `librarianAdmin` → `studentAdmin` → `boothAdapter`) and `safeParseJson(raw, fallback, context)` (logs parse errors with `console.warn` instead of silently swallowing).
+- Adopted in `SettingsView.qml`, `SystemLogPanel.qml`, and across app QML files to eliminate all 20 former empty `catch (e) {}` blocks.
+
+### 1.17 `Typography.js`
 - `.pragma library` tree walker applying `font.family`, scaled `font.pixelSize`, and placeholder defaults dynamically without restart.
 - `recordBaseHeight()` skips controls smaller than `24px` to avoid squashing template-sized controls (e.g. plain `CheckBox`, `Slider`) whose initial pre-layout height is transient.
 - `extractBaselineSize()` divides out the current scale factor to keep repeated passes idempotent.
 - **Functions**: `recordDefaults(obj)`, `applyToNode(obj, config)`, `applyToTree(root, config, skipNode)`, `applyToItem(item)`, `scale(basePx)`.
 - **Responsive ListView Delegate Pattern**: Bind delegate text sizes to `(window.fontScale || 1.0)`, compute `implicitHeight: Math.max(minH, Math.round(content.implicitHeight + pad))` with `height: implicitHeight`, and call `Component.onCompleted: Typography.applyToItem(this)`.
 
-### 1.16 Font Assets (`apps/common_qml/fonts/`) & `BundledFonts.qml`
+### 1.18 Font Assets (`apps/common_qml/fonts/`)
 - Bundled fonts shipped in `apps/common_qml/fonts/`: `NotoSansThai-Regular.ttf`, `NotoSansThai-Bold.ttf`, `THSarabunNew.ttf`, `THSarabunNew-Bold.ttf`, `THSarabun.ttf`, `THSarabun-Bold.ttf`, `Tahoma.ttf`, `Tahoma-Bold.ttf`, `SukhumvitSet.ttc`.
-- Registered at startup in Python via `core.shared.mock_qt.register_startup_fonts()`.
+- Registered at startup in Python via `core.shared.qt_compat.register_startup_fonts()` (`core/shared/mock_qt.py` kept as a backward-compatible re-export shim). The former unused `BundledFonts.qml` wrapper was removed in Wave 5.
 
 ---
 
@@ -138,7 +149,6 @@ In QML: `import "../../common_qml"` (or `"../../../common_qml"` from nested `vie
 ---
 
 ## Known Caveats / Code Drift
-- **`BundledFonts.qml` is unused/superseded**: Still registered in `apps/common_qml/qmldir`, but referenced by zero QML files; font loading is performed in Python by `register_startup_fonts()` in `core/shared/mock_qt.py`.
 - **`SettingsView.qml` unused optional flags in Librarian**: `SettingsView` still exposes `showLanServerCard` and `showBookTransferCard`, though Librarian sets both to `false` and renders dedicated views (`LanServerSettingsView`, `BookTransferSettingsView`) instead.
 - **`SettingsService` global storage path**: `~/.school_project/settings.json` is shared across all three apps on the same OS user account rather than separated per app.
 - **`Theme.js` coverage**: App-level views under `apps/*/qml/` still mix local hex colors with `Theme.*` tokens.

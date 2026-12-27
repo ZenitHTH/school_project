@@ -14,6 +14,9 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ADAPTER_TARGETS: List[Tuple[str, str]] = [
     ("core/shared/settings_adapter_mixin.py", "SettingsAdapterMixin"),
     ("apps/librarian_management_app/adapters/librarian_admin_adapter.py", "LibrarianAdminAdapter"),
+    ("apps/librarian_management_app/adapters/catalog_mixin.py", "CatalogAdapterMixin"),
+    ("apps/librarian_management_app/adapters/circulation_mixin.py", "CirculationAdapterMixin"),
+    ("apps/librarian_management_app/adapters/lan_config_mixin.py", "LanConfigAdapterMixin"),
     ("apps/student_management_app/adapters/student_admin_adapter.py", "StudentAdminAdapter"),
     ("apps/booth_app/adapters/booth_adapter.py", "BoothAdapter"),
 ]
@@ -111,7 +114,7 @@ def test_librarian_adapter_slot_crash_guards(monkeypatch, caplog):
         monkeypatch.setattr(adapter.catalog_svc, "add_book", _boom)
         monkeypatch.setattr(adapter.catalog_svc, "search", _boom)
         monkeypatch.setattr(adapter.catalog_svc, "get_book", _boom)
-        monkeypatch.setattr("apps.librarian_management_app.adapters.librarian_admin_adapter._validate_input_path", _boom)
+        monkeypatch.setattr("apps.librarian_management_app.adapters.catalog_mixin._validate_input_path", _boom)
         monkeypatch.setattr("core.shared.settings_adapter_mixin.apply_qt_app_font", _boom)
 
         with caplog.at_level(logging.ERROR, logger="smte"):

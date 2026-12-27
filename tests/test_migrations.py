@@ -25,8 +25,8 @@ def test_migrations_full_lifecycle(temp_db):
         assert get_current_version(conn) == 0
 
         applied = apply_migrations(conn)
-        assert applied == 11
-        assert get_current_version(conn) == 11
+        assert applied == 12
+        assert get_current_version(conn) == 12
 
         # Verify tables
         cur = conn.cursor()
@@ -38,7 +38,7 @@ def test_migrations_full_lifecycle(temp_db):
             "transfers_in", "leave_of_absence", "retentions",
             "books", "book_copies", "loans", "reservations", "fines",
             "student_id_changes", "student_name_changes", "books_fts", "students_fts",
-            "categories", "book_copy_status_log", "activity_log", "sync_state"
+            "categories", "book_copy_status_log", "activity_log", "sync_state", "isbn_cache"
         }
         for t in expected_tables:
             assert t in tables, f"Missing table: {t}"

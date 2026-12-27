@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../../common_qml"
+import "../../common_qml/AdapterHelper.js" as AdapterHelper
 import "../../common_qml/Theme.js" as Theme
 import "../../common_qml/Typography.js" as Typography
 
@@ -41,12 +42,10 @@ Rectangle {
         categoryFilterModel.clear()
         categoryFilterModel.append({"category_id": 0, "name": "ทุกหมวดหมู่"})
         if (typeof boothAdapter !== "undefined" && boothAdapter && boothAdapter.listCategories) {
-            try {
-                var cats = JSON.parse(boothAdapter.listCategories())
-                for (var i = 0; i < cats.length; i++) {
-                    categoryFilterModel.append({"category_id": Number(cats[i].category_id || 0), "name": String(cats[i].name || "")})
-                }
-            } catch (e) {}
+            var cats = AdapterHelper.safeParseJson(boothAdapter.listCategories(), [], "BookSearchView.loadCategories")
+            for (var i = 0; i < cats.length; i++) {
+                categoryFilterModel.append({"category_id": Number(cats[i].category_id || 0), "name": String(cats[i].name || "")})
+            }
         }
         categoryFilterCombo.currentIndex = 0
         _loadingCategories = false
@@ -63,20 +62,18 @@ Rectangle {
         }
         var idx = categoryFilterCombo.currentIndex
         var catId = (idx >= 0 && idx < categoryFilterModel.count) ? (categoryFilterModel.get(idx).category_id || 0) : 0
-        try {
-            var rows = JSON.parse(boothAdapter.searchBooks(searchInput.text, catId, root.pageSize + 1, bookResultsModel.count))
-            root.hasMore = rows.length > root.pageSize
-            var count = Math.min(rows.length, root.pageSize)
-            for (var i = 0; i < count; i++) {
-                var r = rows[i]
-                bookResultsModel.append({
-                    "book_id": Number(r.book_id || 0), "title": String(r.title || ""),
-                    "author": String(r.author || ""), "isbn": String(r.isbn || ""),
-                    "category_name": String(r.category_name || ""), "shelf_location": String(r.shelf_location || ""),
-                    "total_copies": Number(r.total_copies || 0), "available_copies": Number(r.available_copies || 0)
-                })
-            }
-        } catch (e) {}
+        var rows = AdapterHelper.safeParseJson(boothAdapter.searchBooks(searchInput.text, catId, root.pageSize + 1, bookResultsModel.count), [], "BookSearchView.performSearch")
+        root.hasMore = rows.length > root.pageSize
+        var count = Math.min(rows.length, root.pageSize)
+        for (var i = 0; i < count; i++) {
+            var r = rows[i]
+            bookResultsModel.append({
+                "book_id": Number(r.book_id || 0), "title": String(r.title || ""),
+                "author": String(r.author || ""), "isbn": String(r.isbn || ""),
+                "category_name": String(r.category_name || ""), "shelf_location": String(r.shelf_location || ""),
+                "total_copies": Number(r.total_copies || 0), "available_copies": Number(r.available_copies || 0)
+            })
+        }
         if (bookResultsModel.count === 0) {
             statusText.text = "ไม่พบหนังสือที่ตรงกับการค้นหา"
         } else if (root.hasMore) {

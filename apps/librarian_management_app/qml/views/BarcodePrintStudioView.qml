@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Layouts 1.15
 import "../../../common_qml"
+import "../../../common_qml/AdapterHelper.js" as AdapterHelper
 import "../../../common_qml/Typography.js" as Typography
 
 Rectangle {
@@ -60,16 +61,13 @@ Rectangle {
         barcodeCategoryFilterModel.clear()
         barcodeCategoryFilterModel.append({ "category_id": 0, "name": "📚 ทุกหมวดหมู่" })
         var targetIndex = 0
-        try {
-            var raw = librarianAdmin.listCategories()
-            var cats = JSON.parse(raw)
-            for (var i = 0; i < cats.length; i++) {
-                barcodeCategoryFilterModel.append(cats[i])
-                if (prevName && cats[i].name === prevName) {
-                    targetIndex = i + 1
-                }
+        var cats = AdapterHelper.safeParseJson(librarianAdmin.listCategories(), [], "BarcodePrintStudioView.reloadCategoryFilter")
+        for (var i = 0; i < cats.length; i++) {
+            barcodeCategoryFilterModel.append(cats[i])
+            if (prevName && cats[i].name === prevName) {
+                targetIndex = i + 1
             }
-        } catch (e) {}
+        }
         if (barcodeCategoryFilterCombo) {
             barcodeCategoryFilterCombo.currentIndex = targetIndex
         }
@@ -163,12 +161,10 @@ Rectangle {
         for (var i = 0; i < genBarcodesModel.count; i++) {
             var item = genBarcodesModel.get(i)
             if (item.selected) {
-                try {
-                    var list = JSON.parse(item.barcodes_json)
-                    for (var j = 0; j < list.length; j++) {
-                        barcodes.push(list[j])
-                    }
-                } catch (e) {}
+                var list = AdapterHelper.safeParseJson(item.barcodes_json, [], "BarcodePrintStudioView.exportSelectedBooksPdf")
+                for (var j = 0; j < list.length; j++) {
+                    barcodes.push(list[j])
+                }
             }
         }
         if (barcodes.length === 0) {
@@ -188,12 +184,10 @@ Rectangle {
         var barcodes = []
         for (var i = 0; i < genBarcodesModel.count; i++) {
             var item = genBarcodesModel.get(i)
-            try {
-                var list = JSON.parse(item.barcodes_json)
-                for (var j = 0; j < list.length; j++) {
-                    barcodes.push(list[j])
-                }
-            } catch (e) {}
+            var list = AdapterHelper.safeParseJson(item.barcodes_json, [], "BarcodePrintStudioView.exportAllBooksPdf")
+            for (var j = 0; j < list.length; j++) {
+                barcodes.push(list[j])
+            }
         }
         if (barcodes.length === 0) {
             genPdfStatusText.text = "✗ ไม่พบบาร์โค้ดสำหรับพิมพ์"
