@@ -2,13 +2,17 @@
 owners:
   - wiki/log.md
   - wiki/logs/archive-2026.md
-last_synced: bff5f4a
+last_synced: 02876ed
 ---
 
 # Wiki Revision Log
 
 Recent architectural updates, refactorings, and knowledge ingestions are tracked here.
 Older entries (2026-10-01 through 2026-12-03, commit `b260b0c`) are preserved verbatim in [[wiki/logs/archive-2026|2026 Archive]].
+
+## [2026-12-27] test | Expand Student Search Coverage (`15 passed in 0.55s`)
+- **`tests/test_search_algorithm.py`**: Added 6 synthetic regression tests covering SQL `LIKE` wildcard escaping (`%`, `_`, `\`) and literal `%`/`_` matching, FTS5 operator/punctuation safety (`AND`, `OR`, `NOT`, `^`, `:`, `*`, unclosed quotes), disjoint/complete pagination (`limit`/`offset`), students without enrollment (including `StudentAdminAdapter` null-role sanitization to `""`), concatenated/spaced Thai prefix names and grade/room edge formats (`ม.1`, `ม.1 2`, `(ม.1/2)`), and suffix-only ID matching.
+- **Verification**: `.venv/bin/pytest tests/test_search_algorithm.py -v --tb=short` → **`15 passed in 0.55s`** (prior full suite `618 passed, 1 xfailed` → expected `+6` tests total).
 
 ## [2026-12-27] refactor | Remove Unused Fine / Billing / Payment System (`618 passed, 1 xfailed`)
 - **Deleted**: `data/repositories/fine_repo.py`, `core/library/services/fine_service.py`, `apps/librarian_management_app/qml/views/FinesManagementView.qml`.

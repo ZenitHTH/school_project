@@ -167,5 +167,129 @@ def test_double_space_full_name_and_multitoken_search(conn):
     assert [r["student_id"] for r in rows_quote] == [6004]
 
 
+def test_like_wildcards_and_fts5_operators_are_safe(conn):
+    svc = StudentService(conn)
+
+    # SQL LIKE wildcards must be escaped and must not match unrelated rows
+    for wildcard in ["%", "_", "\\", "%%", "__"]:
+        s_res = svc.search(wildcard)
+        c_res = svc.count(wildcard)
+        assert s_res.ok and c_res.ok, f"Failed for wildcard {wildcard!r}"
+        assert s_res.data == [] and c_res.data == 0
+
+    # FTS5 boolean/field/prefix operators and unclosed quotes must not throw syntax errors
+    for op_q in ["AND", "OR", "NOT", "สมชาย OR NOT", "^test", "full_name:test", "***", '"สมชาย', "'", '"']:
+        s_res = svc.search(op_q)
+        c_res = svc.count(op_q)
+        assert s_res.ok and c_res.ok, f"Failed for operator query {op_q!r}"
+        assert len(s_res.data) == c_res.data
+
+
+def test_like_literal_percent_and_underscore_match_only_literal_row(conn):
+    conn.execute(
+        "INSERT INTO students (student_id, full_name, first_name, last_name, status) "
+        "VALUES (6101, 'นายร้อย% จริง', 'ร้อย%', 'จริง', 'active'), "
+        "       (6102, 'นางขีด_ กลาง', 'ขีด_', 'กลาง', 'active')"
+    )
+    conn.commit()
+    svc = StudentService(conn)
+
+    pct = svc.search("%")
+    assert pct.ok and [r["student_id"] for r in pct.data] == [6101]
+    assert svc.count("%").data == 1
+
+    und = svc.search("_")
+    assert und.ok and [r["student_id"] for r in und.data] == [6102]
+    assert svc.count("_").data == 1
+
+
+def test_pagination_pages_are_disjoint_and_complete(conn):
+    extra = [
+        (7001, "นายหนึ่ง ทดสอบ"),
+        (7002, "นายสอง ทดสอบ"),
+        (7003, "นายสาม ทดสอบ"),
+        (7004, "นายสี่ ทดสอบ"),
+        (7005, "นายห้า ทดสอบ"),
+    ]
+    conn.executemany(
+        "INSERT INTO students (student_id, full_name, status) VALUES (?, ?, 'active')",
+        extra,
+    )
+    conn.commit()
+
+    svc = StudentService(conn)
+    total = svc.count("ทดสอบ")
+    assert total.ok and total.data == 5
+
+    p1 = svc.search("ทดสอบ", limit=2, offset=0)
+    p2 = svc.search("ทดสอบ", limit=2, offset=2)
+    p3 = svc.search("ทดสอบ", limit=2, offset=4)
+    assert p1.ok and p2.ok and p3.ok
+    ids1 = [r["student_id"] for r in p1.data]
+    ids2 = [r["student_id"] for r in p2.data]
+    ids3 = [r["student_id"] for r in p3.data]
+    assert [len(ids1), len(ids2), len(ids3)] == [2, 2, 1]
+    assert set(ids1) | set(ids2) | set(ids3) == {7001, 7002, 7003, 7004, 7005}
+    assert len(ids1 + ids2 + ids3) == len(set(ids1 + ids2 + ids3)) == 5
+
+
+def test_student_without_enrollment_searchable_and_filtered(conn):
+    conn.execute(
+        "INSERT INTO students (student_id, full_name, first_name, last_name, status) "
+        "VALUES (8001, 'เด็กชายไม่มีชั้น เรียน', 'ไม่มีชั้น', 'เรียน', 'active')"
+    )
+    conn.commit()
+    svc = StudentService(conn)
+
+    # Unfiltered search returns the student with null enrollment fields
+    unfiltered = svc.search("ไม่มีชั้น")
+    assert unfiltered.ok and len(unfiltered.data) == 1
+    assert unfiltered.data[0]["student_id"] == 8001
+    assert unfiltered.data[0]["grade_level"] is None
+    assert svc.count("ไม่มีชั้น").data == 1
+
+    # Grade/room filter excludes students without enrollment cleanly
+    filtered = svc.search("ไม่มีชั้น", grade_level="ม.1")
+    assert filtered.ok and filtered.data == []
+    assert svc.count("ไม่มีชั้น", grade_level="ม.1").data == 0
+
+    # Adapter layer sanitizes null enrollment fields for QML (no None values)
+    from apps.student_management_app.adapters.student_admin_adapter import StudentAdminAdapter
+    import json
+
+    adapter = StudentAdminAdapter(conn)
+    rows = json.loads(adapter.searchStudents("ไม่มีชั้น", 0))
+    assert len(rows) == 1
+    assert rows[0]["student_id"] == 8001
+    assert rows[0]["grade_level"] == ""
+    assert adapter.countStudents("ไม่มีชั้น") == 1
+
+
+def test_prefix_name_and_grade_room_edge_formats(conn):
+    svc = StudentService(conn)
+
+    # Both concatenated ("นายสมชาย") and spaced ("นาย สมชาย") prefix+name match
+    for q in ["นายสมชาย", "นาย สมชาย", "นางสาวสมหญิง", "นางสาว สมหญิง"]:
+        res = svc.search(q)
+        assert res.ok, f"Failed for {q!r}"
+        assert len(res.data) == 1
+
+    # Grade-only filter works; unsupported variants fail gracefully with 0 rows
+    m1 = svc.search("ม.1")
+    assert m1.ok and len(m1.data) == 2 and svc.count("ม.1").data == 2
+    for unsupported in ["ม.1 2", "(ม.1/2)"]:
+        res = svc.search(unsupported)
+        assert res.ok and res.data == [] and svc.count(unsupported).data == 0
+
+
+def test_prefix_digits_do_not_match_suffix_only_id_search(conn):
+    svc = StudentService(conn)
+    # 54321 and 94321 share suffix "4321", not prefix "543"
+    res = svc.search("543")
+    assert res.ok and res.data == []
+    assert svc.count("543").data == 0
+
+
+
 
 
