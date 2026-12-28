@@ -2,13 +2,19 @@
 owners:
   - wiki/log.md
   - wiki/logs/archive-2026.md
-last_synced: 02876ed
+last_synced: 9455b80
 ---
 
 # Wiki Revision Log
 
 Recent architectural updates, refactorings, and knowledge ingestions are tracked here.
 Older entries (2026-10-01 through 2026-12-03, commit `b260b0c`) are preserved verbatim in [[wiki/logs/archive-2026|2026 Archive]].
+
+## [2026-12-28] fix | Book Registration, EditBookDialog & Duplicate-ISBN Hardening (`639 passed, 1 xfailed`)
+- **Wave A (`data-shared`)**: `book_repo._normalize_isbn` returns `None` for sentinel hyphens (`"-"`, `"---"`, `" - "`), `_validate_new_isbn` never stores `"-"`, added `list_active_books_by_isbn` (`available_copies`, `ORDER BY book_id DESC`), and extracted transaction-free `update_book_in_tx`, `add_copies_in_tx`, `remove_excess_copies_in_tx` helpers (`__all__` re-exported).
+- **Wave B (`library-network`)**: Added `CatalogService._clean_isbn_arg`, `list_active_books_by_isbn`, and atomic single-transaction `update_book_and_copies` (rejecting `target_total < 1`, duplicate active ISBN, and insufficient removable copies with full rollback).
+- **Wave C (`apps-ui`)**: `catalog_mixin.checkBookByIsbn` returns `duplicate_count`+`matches`; added `updateBookAndCopies` slot; `EditBookDialog` adds `otherCopies` pill, distinct Thai status labels (`ว่าง/ยืม/หาย/ชำรุด/ยกเลิก/จำหน่าย`), strict `>= 1` copy input guard, legacy `isbn="-"` handling, and `barcodeConfirmDialog` on copy increase; `addBookDialog` adds category/shelf inputs, duplicate `addCopies()` routing + mismatched-title guard; `addCopiesDialog` surfaces errors via `addCopiesStatusText`; `BookRegistrationView` clears stale duplicate state on `chkNoIsbnGen`, warns/blocks legacy duplicate `> 1`, and matches No-ISBN by `title + author`; `Main.loadBooksForExistingSelector()` resets preview cache and preserves `inventorySearchInput.text`.
+- **Verification**: Full suite **`.venv/bin/pytest tests/`** → **`639 passed, 1 xfailed in 70.35s`** (only xfail is deferred `test_books_replace_preserves_returned_loans`).
 
 ## [2026-12-27] test | Expand Student Search Coverage (`15 passed in 0.55s`)
 - **`tests/test_search_algorithm.py`**: Added 6 synthetic regression tests covering SQL `LIKE` wildcard escaping (`%`, `_`, `\`) and literal `%`/`_` matching, FTS5 operator/punctuation safety (`AND`, `OR`, `NOT`, `^`, `:`, `*`, unclosed quotes), disjoint/complete pagination (`limit`/`offset`), students without enrollment (including `StudentAdminAdapter` null-role sanitization to `""`), concatenated/spaced Thai prefix names and grade/room edge formats (`ม.1`, `ม.1 2`, `(ม.1/2)`), and suffix-only ID matching.

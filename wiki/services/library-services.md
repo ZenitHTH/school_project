@@ -14,7 +14,7 @@ tests:
   - tests/test_book_transfer_adapter.py
   - tests/test_db_transfer_core.py
   - tests/test_ui_db_transfer.py
-last_synced: bff5f4a
+last_synced: 9455b80
 ---
 
 # Library Services (`core/library/`)
@@ -45,10 +45,11 @@ Manages categories, book records, and physical copies via `data.repositories.boo
 
 - **Categories**: `list_categories()`, `add_category(name)`, `rename_category(category_id, new_name)`, `get_books_in_category(category_id)`, `delete_category(category_id, reassign_to_id=None)`.
 - **Book CRUD & Lookup**:
-  - `add_book(title, isbn=None, author=None, publisher=None, category_id=None, shelf_location=None, barcodes=None, copy_count=0, actor=None)`: validates non-empty title and rejects active duplicate ISBNs (`book_repo.get_active_book_by_isbn`), inserts book, then calls `_prepare_barcodes` (`format_barcode(book_id, 1..copy_count)` or explicit barcode list) and `book_repo.add_copies`.
-  - `update_book(...)`: validates non-empty title and updates metadata.
+  - `add_book(title, isbn=None, author=None, publisher=None, category_id=None, shelf_location=None, barcodes=None, copy_count=0, actor=None)`: normalizes sentinel hyphens (`"-"`, `"---"`, `" - "`) to `None` via `_clean_isbn_arg`, validates non-empty title and rejects active duplicate ISBNs (`book_repo.get_active_book_by_isbn`), inserts book, then calls `_prepare_barcodes` (`format_barcode(book_id, 1..copy_count)` or explicit barcode list) and `book_repo.add_copies`.
+  - `update_book(...)`: normalizes sentinel ISBNs via `_clean_isbn_arg`, validates non-empty title, and updates metadata.
+  - `update_book_and_copies(book_id, title, target_total, isbn=None, author=None, publisher=None, category_id=None, shelf_location=None, actor=None)`: `@catch_result` atomic single-transaction update combining `book_repo.update_book_in_tx` and `_apply_copy_adjustment_in_tx` (`add_copies_in_tx` / `remove_excess_copies_in_tx`). Rejects empty titles, `target_total < 1` (`"จำนวนเล่มต้องมีอย่างน้อย 1 เล่ม"`), duplicate active ISBNs, and insufficient removable copies, rolling back completely on `ValueError`/`IntegrityError`.
   - `retire_book(book_id, actor=None)`: delegates to `book_repo.retire_book` (hard-deletes zero-history accidental entries and rewinds `sqlite_sequence`, or soft-deletes `active = 0` when loan/reservation history exists).
-  - `get_book(book_id)` (joins `copies`), `get_active_book_by_isbn(isbn)`, `search(query, category_id=None, limit=50, offset=0)` (FTS5 trigram + optional category filter; see [[wiki/database/schema|Database Schema]]), `get_copy_by_barcode(barcode)`.
+  - `get_book(book_id)` (joins `copies`), `list_active_books_by_isbn(isbn)` (returns all active matches ordered `book_id DESC`), `get_active_book_by_isbn(isbn)`, `search(query, category_id=None, limit=50, offset=0)` (FTS5 trigram + optional category filter; see [[wiki/database/schema|Database Schema]]), `get_copy_by_barcode(barcode)`.
 - **Copy Lifecycle & Barcodes**:
   - `add_copies(book_id, barcodes=None, additional_count=0, actor=None)`: when `additional_count > 0`, queries `book_repo.count_copies_ever(book_id)` and generates `existing + 1 .. existing + additional_count` to avoid barcode collisions after removals; catches `sqlite3.IntegrityError`.
   - `get_book_copies_summary(book_id)`: returns `book_repo.get_book_copy_breakdown`.
@@ -115,6 +116,7 @@ Orchestrates checksummed `.sqlite` and `.xlsx` export, non-mutating diff preview
 - **`Result` API Split**: `catalog_service.py`, `loan_service.py`, and `reservation_service.py` construct/inspect results via `Result.success`/`Result.fail` (`.ok`/`.data`), whereas `book_transfer_service.py`, `isbn_service.py`, and `chulabook_service.py` use `Ok`/`Err` (`.is_err()`/`.unwrap()`). See [[wiki/architecture/result-type|Result Type]].
 - **Circulation Tables Not Re-Imported**: Even if exported with `include_circulation=True`, `apply_books_import` only resolves/upserts `categories`, `books`, and `book_copies` — `loans`, `reservations`, and `book_copy_status_log` are never inserted during import (and are wiped in `replace` mode when no blockers exist).
 - **`ReservationService` Has Zero QML Slots**: `LibrarianAdminAdapter` instantiates `self.res_svc = ReservationService(conn)`, but exposes no `@Slot` methods to create, cancel, or list reservations from QML. See [[wiki/apps/librarian-management-app|Librarian Management App]].
+- **No Per-Copy `shelf_location` Column (Deferred)**: `book_copies` has no `shelf_location` column (shelf location lives at the `books` title level only). For copies shelved across multiple locations, use title-level free text (e.g., `"A-1, A-2"`).
 
 ---
 

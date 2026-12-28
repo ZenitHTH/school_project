@@ -9,7 +9,7 @@ owners:
   - scripts/seed_demo.py
   - doc/
   - tests/
-last_synced: bff5f4a
+last_synced: 9455b80
 ---
 
 # Tooling, Scripts, Testing & Historical Docs
@@ -73,7 +73,7 @@ last_synced: bff5f4a
 - **`README.md`**, **`AGENTS.md`**, **`CLAUDE.md`**: repo entrypoints and AI agent invariants.
 
 ## Known Caveats / Code Drift
-- **Strict `xfail` Bug Checklist (1 deferred remaining after Fine Removal, baseline `618 passed, 1 xfailed in 58.10s`)**:
+- **Strict `xfail` Bug Checklist (1 deferred remaining after Book Registration / Edit Flow Fixes, baseline `639 passed, 1 xfailed in 70.35s`)**:
   - *Deferred (1)*: `book_transfer_service.py` `replace` wiping returned loans — deferred policy decision (`tests/test_book_transfer_service.py::test_books_replace_preserves_returned_loans`).
 - `scripts/seed_demo.py` does not accept a DB path or persist data (only writes to `:memory:`).
 - `scripts/capture_ui.py` has zero references to the renamed view filenames (`BookRegistrationView.qml` / `BarcodePrintStudioView.qml`), though it directly invokes Librarian QML method names and stack indices; verify against `apps/librarian_management_app/qml/Main.qml` if run after UI refactors.

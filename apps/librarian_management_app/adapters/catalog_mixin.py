@@ -45,13 +45,33 @@ class CatalogAdapterMixin:
     @Slot(str, result=str)
     @safe_slot_result(logger_name="smte.librarian")
     def checkBookByIsbn(self, isbn: str) -> str:
-        """Check if an active book with this ISBN already exists."""
-        res = self.catalog_svc.get_active_book_by_isbn(isbn)
+        """Check if active book(s) with this ISBN already exist."""
+        res = self.catalog_svc.list_active_books_by_isbn(isbn)
         if not res.ok:
-            return json.dumps({"ok": False, "exists": False, "error": res.error, "book": None})
-        if res.data is None:
-            return json.dumps({"ok": True, "exists": False, "book": None})
-        return json.dumps({"ok": True, "exists": True, "book": _sanitize_for_qml(res.data)})
+            return json.dumps({
+                "ok": False,
+                "exists": False,
+                "error": res.error,
+                "book": None,
+                "duplicate_count": 0,
+                "matches": [],
+            })
+        matches = _sanitize_for_qml(res.data or [])
+        if not matches:
+            return json.dumps({
+                "ok": True,
+                "exists": False,
+                "book": None,
+                "duplicate_count": 0,
+                "matches": [],
+            })
+        return json.dumps({
+            "ok": True,
+            "exists": True,
+            "book": matches[0],
+            "duplicate_count": len(matches),
+            "matches": matches,
+        })
 
     @Slot(result=str)
     @Slot(str, result=str)
@@ -333,3 +353,29 @@ class CatalogAdapterMixin:
         res = self.catalog_svc.adjust_total_copies(book_id, target_total, actor="Librarian")
         data = _sanitize_for_qml(res.data) if res.ok else None
         return json.dumps({"ok": res.ok, "error": res.error, "data": data})
+
+    @Slot(int, str, int, str, str, str, str, result=str)
+    @safe_slot_result(logger_name="smte.librarian")
+    def updateBookAndCopies(
+        self,
+        book_id: int,
+        title: str,
+        target_total: int,
+        isbn: str = "",
+        author: str = "",
+        category_id_str: str = "",
+        shelf_location: str = "",
+    ) -> str:
+        """Atomically update book metadata and adjust total copy count."""
+        cat_id = int(category_id_str) if category_id_str and category_id_str.isdigit() else None
+        res = self.catalog_svc.update_book_and_copies(
+            book_id=book_id,
+            title=title,
+            target_total=target_total,
+            isbn=isbn or None,
+            author=author or None,
+            category_id=cat_id,
+            shelf_location=shelf_location or None,
+            actor="Librarian",
+        )
+        return _json_result(res.ok, res.data, res.error)

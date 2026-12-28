@@ -219,3 +219,69 @@ def test_open_dialogs_twice_is_idempotent(catalog_fixture):
     assert window.findChild(QObject, "editBookAuthorInput").property("text") == "author"
     assert window.findChild(QObject, "editBookIsbnInput").property("text") == "9786163749178"
     assert window.findChild(QObject, "editBookShelfInput").property("text") == "A-2"
+
+
+def test_edit_book_dialog_status_labels_zero_guard_hyphen_isbn_and_barcode_popup(catalog_fixture):
+    window = catalog_fixture["window"]
+    app = catalog_fixture["app"]
+    conn = catalog_fixture["conn"]
+    book_id = catalog_fixture["book_id"]
+
+    # 1. Verify status labels for all copy statuses
+    edit_dialog = window.findChild(QObject, "editBookDialog")
+    assert edit_dialog.copyStatusLabel("available") == "ว่าง"
+    assert edit_dialog.copyStatusLabel("on_loan") == "ยืม"
+    assert edit_dialog.copyStatusLabel("lost") == "หาย"
+    assert edit_dialog.copyStatusLabel("damaged") == "ชำรุด"
+    assert edit_dialog.copyStatusLabel("retired") == "ยกเลิก"
+    assert edit_dialog.copyStatusLabel("disposed") == "จำหน่าย"
+
+    # 2. Legacy '-' ISBN auto-checks chkNoIsbnEdit
+    from PySide6.QtQml import QQmlExpression
+    window.openEditBookDialog(book_id, "พิฆาตคณิตศาสตร์ ม.ต้น", "author", "-", 0, "A-2", 1)
+    app.processEvents()
+    chk_val, err = QQmlExpression(catalog_fixture["engine"].rootContext(), edit_dialog, "chkNoIsbnEdit.checked").evaluate()
+    assert not err and chk_val is True
+    assert window.findChild(QObject, "editBookIsbnInput").property("text") == "-"
+
+    # 3. Zero copy count is rejected with Thai error instead of swallowing to currentTotalCopies
+    copies_in = window.findChild(QObject, "editBookCopiesInput")
+    status_txt = window.findChild(QObject, "editBookStatusText")
+    copies_in.setProperty("text", "0")
+    app.processEvents()
+    assert edit_dialog.isInvalidCopyInput() is True
+    window.submitEditBook()
+    app.processEvents()
+    assert "จำนวนเล่มต้องมีอย่างน้อย 1 เล่ม" in status_txt.property("text")
+    assert conn.execute("SELECT COUNT(*) FROM book_copies WHERE book_id = ?", (book_id,)).fetchone()[0] == 1
+
+    # 4. Increasing copies 1 -> 3 opens barcodeConfirmDialog with the 2 new barcodes
+    copies_in.setProperty("text", "3")
+    app.processEvents()
+    window.submitEditBook()
+    app.processEvents()
+    confirm_dlg = window.findChild(QObject, "barcodeConfirmDialog")
+    assert confirm_dlg.property("visible") is True
+    bcs = window.property("lastGeneratedBarcodes")
+    bcs = bcs.toVariant() if hasattr(bcs, "toVariant") else bcs
+    assert len(bcs) == 2
+    assert bcs[0].endswith("-02") and bcs[1].endswith("-03")
+    confirm_dlg.close()
+    app.processEvents()
+
+
+def test_add_copies_dialog_surfaces_error_text(catalog_fixture):
+    window = catalog_fixture["window"]
+    app = catalog_fixture["app"]
+    book_id = catalog_fixture["book_id"]
+
+    window.openAddCopiesDialog(book_id, "พิฆาตคณิตศาสตร์ ม.ต้น")
+    app.processEvents()
+    window.findChild(QObject, "addCopiesCountInput").setProperty("text", "0")
+    window.findChild(QObject, "btnSubmitAddCopies").clicked.emit()
+    app.processEvents()
+
+    err_txt = window.findChild(QObject, "addCopiesStatusText")
+    assert err_txt is not None
+    assert "✗" in err_txt.property("text")
+

@@ -16,6 +16,7 @@ from data.repositories._book_copies import (
     _rewind_catalog_sequences,
     _rewind_sequence,
     add_copies,
+    add_copies_in_tx,
     count_copies_ever,
     get_available_copy,
     get_book_copy_breakdown,
@@ -24,6 +25,7 @@ from data.repositories._book_copies import (
     insert_copy,
     mark_copy,
     remove_excess_copies,
+    remove_excess_copies_in_tx,
 )
 from data.repositories._book_queries import (
     get_book,
@@ -36,22 +38,30 @@ def _normalize_isbn(isbn: Optional[str]) -> Optional[str]:
     """Strip whitespace and hyphens from ISBN string and uppercase."""
     if not isbn or not str(isbn).strip():
         return None
-    return str(isbn).strip().replace("-", "").replace(" ", "").upper()
+    cleaned = str(isbn).strip().replace("-", "").replace(" ", "").upper()
+    return cleaned or None
+
+
+def list_active_books_by_isbn(conn: sqlite3.Connection, isbn: Optional[str]) -> List[sqlite3.Row]:
+    """Retrieve all active books matching normalized ISBN, sorted by newest book_id first."""
+    clean = _normalize_isbn(isbn)
+    if not clean:
+        return []
+    sql = """
+        SELECT b.*,
+               (SELECT count(*) FROM book_copies bc WHERE bc.book_id = b.book_id AND bc.status = 'available') AS available_copies
+        FROM books b
+        WHERE b.active = 1
+          AND UPPER(REPLACE(REPLACE(b.isbn, '-', ''), ' ', '')) = ?
+        ORDER BY b.book_id DESC
+    """
+    return conn.execute(sql, (clean,)).fetchall()
 
 
 def get_active_book_by_isbn(conn: sqlite3.Connection, isbn: Optional[str]) -> Optional[sqlite3.Row]:
     """Retrieve active book matching normalized ISBN."""
-    clean = _normalize_isbn(isbn)
-    if not clean:
-        return None
-    sql = """
-        SELECT * FROM books
-        WHERE active = 1
-          AND UPPER(REPLACE(REPLACE(isbn, '-', ''), ' ', '')) = ?
-        ORDER BY book_id DESC
-        LIMIT 1
-    """
-    return conn.execute(sql, (clean,)).fetchone()
+    rows = list_active_books_by_isbn(conn, isbn)
+    return rows[0] if rows else None
 
 
 def _validate_new_isbn(
@@ -60,7 +70,7 @@ def _validate_new_isbn(
     exclude_book_id: Optional[int] = None,
 ) -> Optional[str]:
     """Ensure ISBN does not collide with an active book (optionally excluding exclude_book_id)."""
-    if not isbn or not str(isbn).strip():
+    if _normalize_isbn(isbn) is None:
         return None
     clean = str(isbn).strip()
     existing = get_active_book_by_isbn(conn, clean)
@@ -120,6 +130,38 @@ def add_book(
         return bid
 
 
+def update_book_in_tx(
+    conn: sqlite3.Connection,
+    book_id: int,
+    title: str,
+    isbn: Optional[str] = None,
+    author: Optional[str] = None,
+    publisher: Optional[str] = None,
+    category_id: Optional[int] = None,
+    shelf_location: Optional[str] = None,
+    actor: Optional[str] = None,
+) -> None:
+    """Update metadata for an existing book inside the caller's active transaction."""
+    clean_isbn = _validate_new_isbn(conn, isbn, exclude_book_id=book_id)
+    cat_name = _resolve_category_name(conn, category_id)
+    conn.execute(
+        """
+        UPDATE books
+        SET title = ?, isbn = ?, author = ?, publisher = ?, category_id = ?, category = ?, shelf_location = ?
+        WHERE book_id = ?
+        """,
+        (title, clean_isbn, author, publisher, category_id, cat_name, shelf_location, book_id),
+    )
+    record_activity(
+        conn,
+        action="catalog.update_book",
+        entity_type="book",
+        entity_id=book_id,
+        detail=f"Updated book: '{title}'",
+        actor=actor,
+    )
+
+
 def update_book(
     conn: sqlite3.Connection,
     book_id: int,
@@ -132,23 +174,16 @@ def update_book(
     actor: Optional[str] = None,
 ) -> None:
     """Update metadata for an existing book, enforcing active ISBN uniqueness and syncing category text."""
-    clean_isbn = _validate_new_isbn(conn, isbn, exclude_book_id=book_id)
-    cat_name = _resolve_category_name(conn, category_id)
     with conn:
-        conn.execute(
-            """
-            UPDATE books
-            SET title = ?, isbn = ?, author = ?, publisher = ?, category_id = ?, category = ?, shelf_location = ?
-            WHERE book_id = ?
-            """,
-            (title, clean_isbn, author, publisher, category_id, cat_name, shelf_location, book_id),
-        )
-        record_activity(
+        update_book_in_tx(
             conn,
-            action="catalog.update_book",
-            entity_type="book",
-            entity_id=book_id,
-            detail=f"Updated book: '{title}'",
+            book_id=book_id,
+            title=title,
+            isbn=isbn,
+            author=author,
+            publisher=publisher,
+            category_id=category_id,
+            shelf_location=shelf_location,
             actor=actor,
         )
 
@@ -231,6 +266,7 @@ __all__ = [
     "add_book",
     "add_category",
     "add_copies",
+    "add_copies_in_tx",
     "count_copies_ever",
     "delete_category",
     "get_active_book_by_isbn",
@@ -241,12 +277,15 @@ __all__ = [
     "get_copies_for_book",
     "get_copy_by_barcode",
     "insert_copy",
+    "list_active_books_by_isbn",
     "list_books_with_barcodes",
     "list_categories",
     "mark_copy",
     "remove_excess_copies",
+    "remove_excess_copies_in_tx",
     "rename_category",
     "retire_book",
     "search_books",
     "update_book",
+    "update_book_in_tx",
 ]

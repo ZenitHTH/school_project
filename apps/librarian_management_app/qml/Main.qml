@@ -487,8 +487,10 @@ ApplicationWindow {
     }
 
     function loadBooksForExistingSelector() {
+        barcodeGenView._cachedPreviewBookId = -1
+        barcodeGenView._lastPreviewBookId = -1
         barcodeGenView.loadBooksForExistingSelector()
-        barcodeGenView.loadInventoryGrid()
+        barcodeGenView.loadInventoryGrid(barcodeGenView.inventorySearchInput ? barcodeGenView.inventorySearchInput.text : "")
         barcodeGenView.updateGenPreview()
     }
 

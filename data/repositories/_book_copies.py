@@ -28,6 +28,38 @@ def _rewind_catalog_sequences(conn: sqlite3.Connection) -> None:
     _rewind_sequence(conn, "book_copies", "copy_id")
 
 
+def add_copies_in_tx(
+    conn: sqlite3.Connection,
+    book_id: int,
+    barcodes: List[str],
+    actor: Optional[str] = None,
+) -> List[int]:
+    """Add new copies with unique barcodes inside the caller's active transaction."""
+    inserted_ids = []
+    cur = conn.cursor()
+    for b in barcodes:
+        cur.execute(
+            "INSERT INTO book_copies (book_id, barcode, status) VALUES (?, ?, 'available')",
+            (book_id, b.strip()),
+        )
+        inserted_ids.append(cur.lastrowid)
+
+    cur.execute(
+        "UPDATE books SET total_copies = (SELECT count(*) FROM book_copies WHERE book_id = ?) WHERE book_id = ?",
+        (book_id, book_id),
+    )
+
+    record_activity(
+        conn,
+        action="catalog.add_copies",
+        entity_type="book",
+        entity_id=book_id,
+        detail=f"Added {len(barcodes)} cop(ies)",
+        actor=actor,
+    )
+    return inserted_ids
+
+
 def add_copies(
     conn: sqlite3.Connection,
     book_id: int,
@@ -35,30 +67,8 @@ def add_copies(
     actor: Optional[str] = None,
 ) -> List[int]:
     """Add new copies with unique barcodes for a book."""
-    inserted_ids = []
     with conn:
-        cur = conn.cursor()
-        for b in barcodes:
-            cur.execute(
-                "INSERT INTO book_copies (book_id, barcode, status) VALUES (?, ?, 'available')",
-                (book_id, b.strip()),
-            )
-            inserted_ids.append(cur.lastrowid)
-
-        cur.execute(
-            "UPDATE books SET total_copies = (SELECT count(*) FROM book_copies WHERE book_id = ?) WHERE book_id = ?",
-            (book_id, book_id),
-        )
-
-        record_activity(
-            conn,
-            action="catalog.add_copies",
-            entity_type="book",
-            entity_id=book_id,
-            detail=f"Added {len(barcodes)} cop(ies)",
-            actor=actor,
-        )
-    return inserted_ids
+        return add_copies_in_tx(conn, book_id, barcodes, actor=actor)
 
 
 def _extract_copy_item(row: Any) -> Dict[str, Any]:
@@ -148,6 +158,25 @@ def _sync_book_total_copies_and_log(
     )
 
 
+def remove_excess_copies_in_tx(
+    conn: sqlite3.Connection,
+    book_id: int,
+    count_to_remove: int,
+    actor: Optional[str] = None,
+) -> List[str]:
+    """Safely remove unloaned available copies inside the caller's active transaction."""
+    if count_to_remove <= 0:
+        return []
+    candidates = _find_removable_copies(conn, book_id, count_to_remove)
+    if len(candidates) < count_to_remove:
+        raise ValueError(
+            f"Cannot remove {count_to_remove} copies; only {len(candidates)} unloaned available copies found."
+        )
+    removed = _delete_candidate_copies(conn, candidates)
+    _sync_book_total_copies_and_log(conn, book_id, removed, actor)
+    return removed
+
+
 def remove_excess_copies(
     conn: sqlite3.Connection,
     book_id: int,
@@ -157,15 +186,8 @@ def remove_excess_copies(
     """Safely remove unloaned available copies for a book (e.g. entered by mistake)."""
     if count_to_remove <= 0:
         return []
-    candidates = _find_removable_copies(conn, book_id, count_to_remove)
-    if len(candidates) < count_to_remove:
-        raise ValueError(
-            f"Cannot remove {count_to_remove} copies; only {len(candidates)} unloaned available copies found."
-        )
     with conn:
-        removed = _delete_candidate_copies(conn, candidates)
-        _sync_book_total_copies_and_log(conn, book_id, removed, actor)
-    return removed
+        return remove_excess_copies_in_tx(conn, book_id, count_to_remove, actor=actor)
 
 
 def mark_copy(

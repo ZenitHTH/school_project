@@ -111,3 +111,94 @@ def test_update_book_empty_isbn_stays_null(librarian):
         'SELECT isbn FROM books WHERE book_id = ?', (book_id,)
     ).fetchone()
     assert row['isbn'] is None
+
+
+def test_service_hyphen_isbn_normalized_to_null(librarian):
+    _, conn = librarian
+    svc = CatalogService(conn)
+    res = svc.add_book(title='หนังสือขีดกลาง', isbn='-', copy_count=1)
+    assert res.is_ok()
+    book_id = res.data['book_id']
+    row = conn.execute('SELECT isbn FROM books WHERE book_id = ?', (book_id,)).fetchone()
+    assert row['isbn'] is None
+
+    res2 = svc.add_book(title='หนังสือขีดสาม', isbn=' --- ', copy_count=1)
+    assert res2.is_ok()
+    row2 = conn.execute('SELECT isbn FROM books WHERE book_id = ?', (res2.data['book_id'],)).fetchone()
+    assert row2['isbn'] is None
+
+
+def test_list_active_books_by_isbn_service(librarian):
+    _, conn = librarian
+    svc = CatalogService(conn)
+    r1 = conn.execute(
+        "INSERT INTO books (isbn, title, author, total_copies, active) VALUES ('978-616-000999-8', 'Book A', 'A', 0, 1)"
+    )
+    b1 = r1.lastrowid
+    r2 = conn.execute(
+        "INSERT INTO books (isbn, title, author, total_copies, active) VALUES ('9786160009998', 'Book B', 'B', 0, 1)"
+    )
+    b2 = r2.lastrowid
+    conn.execute(
+        "INSERT INTO books (isbn, title, author, total_copies, active) VALUES ('9786160009998', 'Retired', 'C', 0, 0)"
+    )
+    conn.commit()
+    res = svc.list_active_books_by_isbn('978-616-000999-8')
+    assert res.ok is True
+    assert [b['book_id'] for b in res.data] == [b2, b1]
+
+
+def test_update_book_and_copies_atomic_rollback_on_copy_failure(librarian):
+    _, conn = librarian
+    svc = CatalogService(conn)
+    add = svc.add_book(title='เดิมสองเล่ม', isbn='9786161110001', copy_count=2)
+    assert add.ok
+    bid = add.data['book_id']
+    conn.execute("UPDATE book_copies SET status = 'on_loan' WHERE book_id = ?", (bid,))
+    conn.commit()
+
+    res = svc.update_book_and_copies(
+        book_id=bid,
+        title='ชื่อใหม่ต้องถูกย้อนกลับ',
+        target_total=1,
+        isbn='9786161110001',
+    )
+    assert res.ok is False
+    assert 'ไม่สามารถลดเหลือ 1 เล่มได้' in res.error
+    row = conn.execute('SELECT title, total_copies FROM books WHERE book_id = ?', (bid,)).fetchone()
+    assert row['title'] == 'เดิมสองเล่ม'
+    assert conn.execute('SELECT COUNT(*) FROM book_copies WHERE book_id = ?', (bid,)).fetchone()[0] == 2
+
+
+def test_update_book_and_copies_atomic_rollback_on_duplicate_isbn(librarian):
+    _, conn = librarian
+    svc = CatalogService(conn)
+    b1 = svc.add_book(title='หนังสือเดิมหนึ่ง', isbn='9786162220001', copy_count=1)
+    b2 = svc.add_book(title='หนังสือเดิมสอง', isbn='9786162220002', copy_count=1)
+    assert b1.ok and b2.ok
+
+    res = svc.update_book_and_copies(
+        book_id=b2.data['book_id'],
+        title='หนังสือเดิมสอง',
+        target_total=3,
+        isbn='9786162220001',
+    )
+    assert res.ok is False
+    assert 'already exists' in res.error.lower()
+    cnt = conn.execute('SELECT COUNT(*) FROM book_copies WHERE book_id = ?', (b2.data['book_id'],)).fetchone()[0]
+    assert cnt == 1
+
+
+def test_update_book_and_copies_rejects_zero_and_negative(librarian):
+    _, conn = librarian
+    svc = CatalogService(conn)
+    b = svc.add_book(title='ทดสอบศูนย์', isbn=None, copy_count=1)
+    assert b.ok
+    for bad in (0, -1):
+        res = svc.update_book_and_copies(
+            book_id=b.data['book_id'],
+            title='ทดสอบศูนย์',
+            target_total=bad,
+        )
+        assert res.ok is False
+        assert res.error == 'จำนวนเล่มต้องมีอย่างน้อย 1 เล่ม'

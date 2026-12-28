@@ -61,10 +61,17 @@ class CatalogService:
             return [b.strip() for b in barcodes if b.strip()]
         return []
 
+    @staticmethod
+    def _clean_isbn_arg(isbn: Optional[str]) -> Optional[str]:
+        if not isbn or not str(isbn).strip():
+            return None
+        return str(isbn).strip() if book_repo._normalize_isbn(isbn) else None
+
     def _validate_add_book(self, title: str, isbn: Optional[str]) -> Optional[str]:
         if not title or not title.strip():
             return "Book title cannot be empty"
-        if isbn and str(isbn).strip() and book_repo.get_active_book_by_isbn(self.conn, isbn):
+        clean_isbn = self._clean_isbn_arg(isbn)
+        if clean_isbn and book_repo.get_active_book_by_isbn(self.conn, clean_isbn):
             return "Active book with this ISBN already exists"
         return None
 
@@ -88,7 +95,7 @@ class CatalogService:
         book_id = book_repo.add_book(
             self.conn,
             title=title.strip(),
-            isbn=isbn.strip() if isbn else None,
+            isbn=self._clean_isbn_arg(isbn),
             author=author.strip() if author else None,
             publisher=publisher.strip() if publisher else None,
             category_id=category_id,
@@ -118,7 +125,7 @@ class CatalogService:
             self.conn,
             book_id=book_id,
             title=title.strip(),
-            isbn=isbn.strip() if isbn else None,
+            isbn=self._clean_isbn_arg(isbn),
             author=author.strip() if author else None,
             publisher=publisher.strip() if publisher else None,
             category_id=category_id,
@@ -126,6 +133,79 @@ class CatalogService:
             actor=actor,
         )
         return Result.success({"book_id": book_id})
+
+    def _apply_copy_adjustment_in_tx(
+        self,
+        book_id: int,
+        summary: Dict[str, Any],
+        target_total: int,
+        actor: Optional[str],
+    ) -> tuple[str, List[str], List[str]]:
+        current = summary["total_copies"]
+        if target_total == current:
+            return "unchanged", [], []
+        if target_total > current:
+            start_seq = book_repo.count_copies_ever(self.conn, book_id) + 1
+            new_barcodes = self._prepare_barcodes(
+                book_id, target_total - current, None, start_seq=start_seq
+            )
+            book_repo.add_copies_in_tx(self.conn, book_id=book_id, barcodes=new_barcodes, actor=actor)
+            return "added", new_barcodes, []
+        to_remove = current - target_total
+        removable = sum(1 for c in summary["copies"] if c["can_remove"])
+        if removable < to_remove:
+            raise ValueError(
+                f"ไม่สามารถลดเหลือ {target_total} เล่มได้ (มีเล่มว่างไม่ติดประวัติยืม {removable} เล่ม, กำลังยืม {summary['on_loan_copies']} เล่ม)"
+            )
+        removed = book_repo.remove_excess_copies_in_tx(self.conn, book_id, to_remove, actor=actor)
+        return "reduced", [], removed
+
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to update book and copies")
+    def update_book_and_copies(
+        self,
+        book_id: int,
+        title: str,
+        target_total: int,
+        isbn: Optional[str] = None,
+        author: Optional[str] = None,
+        publisher: Optional[str] = None,
+        category_id: Optional[int] = None,
+        shelf_location: Optional[str] = None,
+        actor: Optional[str] = None,
+    ) -> Result:
+        """Atomically update book metadata and adjust total copy count in one transaction."""
+        if not title or not title.strip():
+            return Result.fail("Book title cannot be empty")
+        if target_total < 1:
+            return Result.fail("จำนวนเล่มต้องมีอย่างน้อย 1 เล่ม")
+        try:
+            with self.conn:
+                book_repo.update_book_in_tx(
+                    self.conn,
+                    book_id=book_id,
+                    title=title.strip(),
+                    isbn=self._clean_isbn_arg(isbn),
+                    author=author.strip() if author else None,
+                    publisher=publisher.strip() if publisher else None,
+                    category_id=category_id,
+                    shelf_location=shelf_location.strip() if shelf_location else None,
+                    actor=actor,
+                )
+                summary = book_repo.get_book_copy_breakdown(self.conn, book_id)
+                action, added_barcodes, removed_barcodes = self._apply_copy_adjustment_in_tx(
+                    book_id, summary, target_total, actor
+                )
+        except ValueError as exc:
+            return Result.fail(str(exc))
+        except sqlite3.IntegrityError:
+            return Result.fail("One or more barcodes already exist in the system")
+        return Result.success({
+            "book_id": book_id,
+            "action": action,
+            "total_copies": target_total,
+            "barcodes": added_barcodes,
+            "removed_barcodes": removed_barcodes,
+        })
 
     @catch_result(logger_name="smte.library.catalog", default_error="Failed to retire book")
     def retire_book(self, book_id: int, actor: Optional[str] = None) -> Result:
@@ -241,6 +321,12 @@ class CatalogService:
         """Lookup active book by ISBN, returning None if not found."""
         row = book_repo.get_active_book_by_isbn(self.conn, isbn)
         return Result.success(dict(row) if row else None)
+
+    @catch_result(logger_name="smte.library.catalog", default_error="Failed to lookup books by ISBN")
+    def list_active_books_by_isbn(self, isbn: str) -> Result[List[Dict[str, Any]], str]:
+        """Lookup all active books matching an ISBN, ordered by book_id DESC."""
+        rows = book_repo.list_active_books_by_isbn(self.conn, isbn)
+        return Result.success([dict(r) for r in rows])
 
     @catch_result(logger_name="smte.library.catalog", default_error="Catalog search failed")
     def search(

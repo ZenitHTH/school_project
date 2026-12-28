@@ -18,6 +18,7 @@ StyledDialog {
     property int currentTotalCopies: 1
     property int availableCopies: 1
     property int onLoanCopies: 0
+    property int otherCopies: 0
     property int minAllowedCopies: 1
     property var rootWindow: null
 
@@ -40,6 +41,9 @@ StyledDialog {
         if (res && res.ok && res.data) {
             editDialog.availableCopies = res.data.available_copies
             editDialog.onLoanCopies = res.data.on_loan_copies
+            editDialog.otherCopies = res.data.other_copies || 0
+            editDialog.currentTotalCopies = res.data.total_copies
+            copiesInput.text = Math.max(1, res.data.total_copies).toString()
             var copies = res.data.copies || []
             var rank = 0
             for (var r = copies.length - 1; r >= 0; r--) {
@@ -52,20 +56,73 @@ StyledDialog {
         }
     }
 
+    function parsedTargetCopies() {
+        var raw = copiesInput.text.trim()
+        if (!/^\d+$/.test(raw)) return -1
+        return parseInt(raw, 10)
+    }
+
+    function isInvalidCopyInput() {
+        return parsedTargetCopies() < 1
+    }
+
     function stepCopies(delta) {
-        var cur = parseInt(copiesInput.text) || 1
+        var parsed = parsedTargetCopies()
+        var cur = parsed >= 1 ? parsed : Math.max(1, editDialog.currentTotalCopies)
         var next = Math.max(1, cur + delta)
         copiesInput.text = next.toString()
     }
 
     function calculateDiff() {
-        var cur = parseInt(copiesInput.text) || editDialog.currentTotalCopies
-        return cur - editDialog.currentTotalCopies
+        var parsed = parsedTargetCopies()
+        if (parsed < 1) return 0
+        return parsed - editDialog.currentTotalCopies
     }
 
     function isBelowOnLoan() {
-        var target = parseInt(copiesInput.text) || editDialog.currentTotalCopies
-        return target < editDialog.minAllowedCopies
+        var parsed = parsedTargetCopies()
+        if (parsed < 1) return false
+        return parsed < editDialog.minAllowedCopies
+    }
+
+    function copyStatusLabel(st) {
+        if (st === "available") return "ว่าง"
+        if (st === "on_loan") return "ยืม"
+        if (st === "lost") return "หาย"
+        if (st === "damaged") return "ชำรุด"
+        if (st === "retired") return "ยกเลิก"
+        if (st === "disposed") return "จำหน่าย"
+        return st || "อื่นๆ"
+    }
+
+    function copyStatusBgColor(st) {
+        if (st === "available") return "#f1f5f9"
+        if (st === "on_loan") return "#e0f2fe"
+        if (st === "lost") return "#fef3c7"
+        if (st === "damaged") return "#ffedd5"
+        if (st === "retired") return "#f3f4f6"
+        if (st === "disposed") return "#ffe4e6"
+        return "#f1f5f9"
+    }
+
+    function copyStatusBorderColor(st) {
+        if (st === "available") return "#cbd5e1"
+        if (st === "on_loan") return "#7dd3fc"
+        if (st === "lost") return "#fcd34d"
+        if (st === "damaged") return "#fdba74"
+        if (st === "retired") return "#d1d5db"
+        if (st === "disposed") return "#fda4af"
+        return "#cbd5e1"
+    }
+
+    function copyStatusTextColor(st) {
+        if (st === "available") return "#0f766e"
+        if (st === "on_loan") return "#0369a1"
+        if (st === "lost") return "#92400e"
+        if (st === "damaged") return "#9a3412"
+        if (st === "retired") return "#4b5563"
+        if (st === "disposed") return "#9f1239"
+        return "#475569"
     }
 
     ColumnLayout {
@@ -330,6 +387,16 @@ StyledDialog {
                                     color: "#e0f2fe"; border.color: "#7dd3fc"
                                     Text { id: loanText; anchors.centerIn: parent; text: "กำลังยืม: " + editDialog.onLoanCopies; font.pixelSize: 9; font.bold: true; color: "#0369a1" }
                                 }
+                                Rectangle {
+                                    visible: editDialog.otherCopies > 0
+                                    implicitHeight: Math.max(20, Math.round(otherText.implicitHeight + 6))
+                                    implicitWidth: Math.round(otherText.implicitWidth + 12)
+                                    Layout.preferredHeight: implicitHeight
+                                    Layout.preferredWidth: implicitWidth
+                                    radius: 4
+                                    color: "#fef3c7"; border.color: "#fcd34d"
+                                    Text { id: otherText; anchors.centerIn: parent; text: "อื่นๆ/ชำรุด/จำหน่าย: " + editDialog.otherCopies; font.pixelSize: 9; font.bold: true; color: "#92400e" }
+                                }
                             }
                         }
 
@@ -437,14 +504,14 @@ StyledDialog {
                             implicitHeight: Math.max(34, bannerRow.implicitHeight + 12)
                             radius: 6
                             color: {
-                                if (editDialog.isBelowOnLoan()) return "#fee2e2"
+                                if (editDialog.isInvalidCopyInput() || editDialog.isBelowOnLoan()) return "#fee2e2"
                                 var d = editDialog.calculateDiff()
                                 if (d > 0) return "#f0fdf4"
                                 if (d < 0) return "#fffbeb"
                                 return "#f1f5f9"
                             }
                             border.color: {
-                                if (editDialog.isBelowOnLoan()) return "#fca5a5"
+                                if (editDialog.isInvalidCopyInput() || editDialog.isBelowOnLoan()) return "#fca5a5"
                                 var d = editDialog.calculateDiff()
                                 if (d > 0) return "#bbf7d0"
                                 if (d < 0) return "#fde68a"
@@ -459,7 +526,7 @@ StyledDialog {
                                 spacing: 6
                                 Text {
                                     text: {
-                                        if (editDialog.isBelowOnLoan()) return "⛔"
+                                        if (editDialog.isInvalidCopyInput() || editDialog.isBelowOnLoan()) return "⛔"
                                         var d = editDialog.calculateDiff()
                                         if (d > 0) return "📈"
                                         if (d < 0) return "⚠️"
@@ -473,13 +540,16 @@ StyledDialog {
                                     font.bold: true
                                     wrapMode: Text.Wrap
                                     color: {
-                                        if (editDialog.isBelowOnLoan()) return "#991b1b"
+                                        if (editDialog.isInvalidCopyInput() || editDialog.isBelowOnLoan()) return "#991b1b"
                                         var d = editDialog.calculateDiff()
                                         if (d > 0) return "#166534"
                                         if (d < 0) return "#92400e"
                                         return "#475569"
                                     }
                                     text: {
+                                        if (editDialog.isInvalidCopyInput()) {
+                                            return "จำนวนเล่มต้องมีอย่างน้อย 1 เล่ม"
+                                        }
                                         if (editDialog.isBelowOnLoan()) {
                                             return "ไม่สามารถลดต่ำกว่า " + editDialog.minAllowedCopies + " เล่มได้ เนื่องจากติดการยืมหรือมีประวัติการยืมแล้ว"
                                         }
@@ -520,8 +590,8 @@ StyledDialog {
                                         if (d >= 0) return false
                                         return model.remove_rank > 0 && model.remove_rank <= Math.abs(d)
                                     }
-                                    color: willBeRemoved ? "#fee2e2" : (model.status === "available" ? "#f1f5f9" : "#e0f2fe")
-                                    border.color: willBeRemoved ? "#ef4444" : (model.status === "available" ? "#cbd5e1" : "#7dd3fc")
+                                    color: willBeRemoved ? "#fee2e2" : editDialog.copyStatusBgColor(model.status)
+                                    border.color: willBeRemoved ? "#ef4444" : editDialog.copyStatusBorderColor(model.status)
 
                                     RowLayout {
                                         id: bcRow
@@ -532,13 +602,13 @@ StyledDialog {
                                             font.pixelSize: Math.max(9, Math.round(10 * (typeof window !== "undefined" && window.fontScale ? window.fontScale : 1.0)))
                                             font.family: "monospace"
                                             font.strikeout: willBeRemoved
-                                            color: willBeRemoved ? "#b91c1c" : (model.status === "available" ? "#0f766e" : "#0369a1")
+                                            color: willBeRemoved ? "#b91c1c" : editDialog.copyStatusTextColor(model.status)
                                         }
                                         Text {
-                                            text: willBeRemoved ? "ลบ" : (model.status === "available" ? "ว่าง" : "ยืม")
+                                            text: willBeRemoved ? "ลบ" : editDialog.copyStatusLabel(model.status)
                                             font.pixelSize: Math.max(8, Math.round(8 * (typeof window !== "undefined" && window.fontScale ? window.fontScale : 1.0)))
                                             font.bold: true
-                                            color: willBeRemoved ? "#991b1b" : "#64748b"
+                                            color: willBeRemoved ? "#991b1b" : editDialog.copyStatusTextColor(model.status)
                                         }
                                     }
                                 }
@@ -604,7 +674,7 @@ StyledDialog {
                     Layout.preferredWidth: Math.max(220, implicitWidth)
                     implicitHeight: Math.max(36, Math.round(contentItem.implicitHeight + 12))
                     font.bold: true
-                    enabled: !editDialog.isBelowOnLoan()
+                    enabled: !editDialog.isInvalidCopyInput() && !editDialog.isBelowOnLoan()
                     onClicked: {
                         if (editDialog.rootWindow) {
                             editDialog.rootWindow.submitEditBook()

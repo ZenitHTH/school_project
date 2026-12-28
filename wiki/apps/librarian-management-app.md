@@ -17,7 +17,7 @@ tests:
   - tests/test_security_adapters.py
   - tests/test_app_logging_wiring.py
   - tests/test_qml_loads.py
-last_synced: bff5f4a
+last_synced: 9455b80
 ---
 
 # Librarian Management App Architecture (`apps/librarian_management_app/`)
@@ -78,7 +78,14 @@ apps/librarian_management_app/
 - Migration `0010` backs normalized lookups with expression indexes `idx_books_norm_isbn` and `idx_copies_norm_barcode` (plus `idx_books_active_cat_id`).
 - Category filter `StyledComboBox` (`catalogCategoryCombo`) passes both args to `librarianAdmin.searchBooks(query, category_id)` (`0` = all categories).
 - `detectChulabook()` calls `librarianAdmin.detectChulabookBooks()` to flag catalog books found only in ChulaBook.
-- `EditBookDialog.qml` edits metadata and supports copy count adjustments (`getBookCopiesDetail`, `adjustBookCopies`), blocking reductions below active loan count.
+- `EditBookDialog.qml` edits metadata and supports atomic copy count adjustments via `librarianAdmin.updateBookAndCopies(...)` (single SQLite transaction):
+  - Displays `otherCopies` pill when `other_copies > 0`, syncs `currentTotalCopies`/`copiesInput` from DB truth in `loadCopiesBreakdown`, and enforces strict `>= 1` copy input (`parsedTargetCopies()` / `isInvalidCopyInput()` rejects `"0"`/non-numeric with `"จำนวนเล่มต้องมีอย่างน้อย 1 เล่ม"` and disables Save).
+  - Renders distinct Thai status badges and colors via `copyStatusLabel()` (`available` → `"ว่าง"`, `on_loan` → `"ยืม"`, `lost` → `"หาย"`, `damaged` → `"ชำรุด"`, `retired` → `"ยกเลิก"`, `disposed` → `"จำหน่าย"`).
+  - Detects empty or hyphen-only legacy ISBN (`"-"`) to auto-check `chkNoIsbnEdit`.
+  - When copy counts increase, `submitEditBook` opens `barcodeConfirmDialog` with the newly generated barcodes (`window.lastGeneratedBarcodes`).
+- `BookActionDialogs.qml` (`addBookDialog` & `addCopiesDialog`):
+  - `addBookDialog` includes `StyledComboBox` (`newBookCategoryCombo`/`newBookCategoryModel`) and `StyledTextInput` (`newBookShelfLocation`), tracks `dialogDuplicateCount` (`checkBookByIsbn` returns `duplicate_count` + `matches`), clears stale duplicate state on `clean.length < 10` or `chkNoIsbnAdd` check, warns & blocks blind merge when `duplicate_count > 1`, routes matching/blank-title duplicates to `addCopies()` + `barcodeConfirmDialog`, and preserves mismatched-title rejection (`"Active book with this ISBN already exists"`).
+  - `addCopiesDialog` surfaces `!res.ok` errors via `addCopiesStatusText` instead of failing silently.
 
 ### 3.2 Circulation Desk & Active Loans (`CirculationAndStatusView.qml`, Stack 1)
 - Consolidates two sub-tabs under a segmented pill bar with live count badges (`subTabFines` / `FinesManagementView.qml` removed):
@@ -88,7 +95,7 @@ apps/librarian_management_app/
 
 ### 3.3 Book Registration, Live Preview & Inventory (`BookRegistrationView.qml` + `BookInventoryRightPane.qml`, Stack 6)
 - Renamed from `BarcodeGeneratorView.qml` in Wave 5 (all internal `objectName`s preserved):
-  - **Left card**: Register new book or add copies to existing book (`previewBarcodes`, `checkBookByIsbn`, async `fetchIsbnMetadataAsync` with `isbnBusyIndicator` and `_isbn_req_seq` / `isbn` stale-response guards, autofill-only clearing on ISBN change, title-mismatch guard before `saveExistingBookCopies`, `addBook`, `addCopies`). Clears form and returns focus to ISBN field after save for continuous barcode-gun scanning. (`addBookDialog.onAboutToShow` in `BookActionDialogs.qml` resets fields after lookup `✗` errors while using `_preserveOnReopen` on save-failure retries.)
+  - **Left card**: Register new book or add copies to existing book (`previewBarcodes`, `checkBookByIsbn` returning `duplicate_count`/`matches`, async `fetchIsbnMetadataAsync` with `isbnBusyIndicator` and `_isbn_req_seq` / `isbn` stale-response guards, autofill-only clearing on ISBN change, title-mismatch guard before `saveExistingBookCopies`, `addBook`, `addCopies`). Checking `chkNoIsbnGen` clears stale duplicate state (`duplicateBook = null`, `duplicateIsbnCount = 0`). Warns & blocks blind merge when legacy active ISBN `duplicate_count > 1`. No-ISBN matching in `findExistingBookCandidate(isbn, title, author)` requires matching `author` as well as `title` (`cIsbn === ""`). Updates `window.lastGeneratedBarcodes` on save success, and `Main.loadBooksForExistingSelector()` resets `_cachedPreviewBookId`/`_lastPreviewBookId` while preserving the `inventorySearchInput.text` filter. Clears form and returns focus to ISBN field after save for continuous barcode-gun scanning. (`addBookDialog.onAboutToShow` in `BookActionDialogs.qml` resets fields after lookup `✗` errors while using `_preserveOnReopen` on save-failure retries.)
   - **Right pane (`BookInventoryRightPane.qml`)**: Live incoming book & barcode sequence preview (`incomingBookPreviewCard`), searchable stock inventory grid (`inventoryBooksList` with inline add/edit/delete triggers), compact category CRUD strip (`addCategory` + `CategoryActionDialogs`), and `btnGoToPrintPage` jump to Stack 7.
 
 ### 3.4 Printable Barcode PDF Studio (`BarcodePrintStudioView.qml`, Stack 7)

@@ -12,6 +12,7 @@ Rectangle {
 
     property int currentGenMode: 0 // 0: New Book, 1: Add Copies to Existing
     property var duplicateBook: null
+    property int duplicateIsbnCount: 0
     property int _cachedPreviewBookId: -1
     property int _cachedTargetBookId: 0
     property int _cachedStartSeq: 1
@@ -263,14 +264,22 @@ Rectangle {
     function checkIsbnDuplicate(rawIsbn) {
         if (!rawIsbn || !rawIsbn.trim() || !isArabicIsbn(rawIsbn)) {
             duplicateBook = null
+            duplicateIsbnCount = 0
             _lastPreviewBookId = -1
-            if (genStatusMessage.text.indexOf("⚠️ พบหนังสือเดิมในระบบ") !== -1) genStatusMessage.text = ""
+            if (genStatusMessage.text.indexOf("⚠️ พบหนังสือ") !== -1) genStatusMessage.text = ""
             updateGenPreview()
             return
         }
         var res = AdapterHelper.safeParseJson(librarianAdmin.checkBookByIsbn(rawIsbn.trim()), null, "BookRegistrationView.checkIsbnDuplicate")
-        if (res && res.ok && res.exists && res.book) {
+        if (res && res.ok && res.exists && res.duplicate_count > 1) {
+            duplicateBook = null
+            duplicateIsbnCount = res.duplicate_count
+            _cachedPreviewBookId = -1
+            _lastPreviewBookId = -1
+            genStatusMessage.text = "⚠️ พบหนังสือ ISBN นี้ซ้ำในระบบ " + res.duplicate_count + " รายการ — กรุณาใช้โหมด '➕ เพิ่มเล่มหนังสือเดิม' เพื่อเลือกเล่มให้ตรงรายการ"
+        } else if (res && res.ok && res.exists && res.book) {
             duplicateBook = res.book
+            duplicateIsbnCount = 1
             _cachedPreviewBookId = -1
             _lastPreviewBookId = -1
             genStatusMessage.text = "⚠️ พบหนังสือเดิมในระบบ: '" + res.book.title + "' (มีอยู่แล้ว " + res.book.total_copies + " เล่ม) - จะเป็นการเพิ่มเล่มใหม่"
@@ -292,8 +301,9 @@ Rectangle {
             _applyingAutofill = false
         } else {
             duplicateBook = null
+            duplicateIsbnCount = 0
             _lastPreviewBookId = -1
-            if (genStatusMessage.text.indexOf("⚠️ พบหนังสือเดิมในระบบ") !== -1) genStatusMessage.text = ""
+            if (genStatusMessage.text.indexOf("⚠️ พบหนังสือ") !== -1) genStatusMessage.text = ""
         }
         updateGenPreview()
     }
@@ -432,6 +442,7 @@ Rectangle {
         genCopyCountInput.text = "1"
         genCategoryCombo.currentIndex = 0
         duplicateBook = null
+        duplicateIsbnCount = 0
         barcodeGenScreen.bookSaved()
         if (savedBookId) {
             loadBooksForExistingSelector(savedBookId)
@@ -441,15 +452,26 @@ Rectangle {
         genBookIsbn.forceActiveFocus()
     }
 
-    function findExistingBookCandidate(isbn, title) {
+    function _normText(input) {
+        return (input || "").trim().replace(/\s+/g, " ").toLowerCase()
+    }
+
+    function findExistingBookCandidate(isbn, title, author) {
         if (duplicateBook) return duplicateBook
         var q = isbn ? isbn : title
         var found = AdapterHelper.safeParseJson(librarianAdmin.searchBooks(q, 0), [], "BookRegistrationView.findExistingBookCandidate")
-        var norm = isbn ? isbn.replace(/[-\s]/g, "").toUpperCase() : ""
+        var norm = isbn ? _normalizeIsbn(isbn) : ""
+        var normTitle = _normText(title)
+        var normAuthor = _normText(author)
         for (var i = 0; i < found.length; i++) {
-            var cIsbn = (found[i].isbn || "").replace(/[-\s]/g, "").toUpperCase()
-            var match = norm ? (cIsbn === norm) : (found[i].title && found[i].title.trim() === title)
-            if (match) return found[i]
+            var cIsbn = _normalizeIsbn(found[i].isbn)
+            if (norm) {
+                if (cIsbn === norm) return found[i]
+            } else {
+                if (cIsbn === "" && _normText(found[i].title) === normTitle && _normText(found[i].author) === normAuthor) {
+                    return found[i]
+                }
+            }
         }
         return null
     }
@@ -459,6 +481,9 @@ Rectangle {
         if (!res.ok) {
             genStatusMessage.text = "✗ เกิดข้อผิดพลาด: " + res.error
             return
+        }
+        if (res.data && res.data.barcodes && typeof window !== "undefined" && window) {
+            window.lastGeneratedBarcodes = res.data.barcodes
         }
         genStatusMessage.text = "✓ เพิ่มเล่มหนังสือเดิม '" + targetBook.title + "' สำเร็จ (เพิ่ม " + count + " เล่ม)"
         clearRegistrationForm(targetBook.book_id)
@@ -482,6 +507,9 @@ Rectangle {
             genStatusMessage.text = "✗ เกิดข้อผิดพลาด: " + res.error
             return
         }
+        if (res.data && res.data.barcodes && typeof window !== "undefined" && window) {
+            window.lastGeneratedBarcodes = res.data.barcodes
+        }
         genStatusMessage.text = "✓ บันทึกหนังสือ '" + bookData.title + "' และสร้างบาร์โค้ดสำเร็จ " + res.data.barcodes.length + " เล่ม"
         clearRegistrationForm(res.data.book_id)
     }
@@ -492,9 +520,14 @@ Rectangle {
             executeGenerateExistingMode(count)
             return
         }
+        if (duplicateIsbnCount > 1) {
+            genStatusMessage.text = "✗ พบหนังสือ ISBN นี้ซ้ำในระบบ " + duplicateIsbnCount + " รายการ — กรุณาใช้โหมด '➕ เพิ่มเล่มหนังสือเดิม' เพื่อเลือกเล่มให้ตรงรายการ"
+            return
+        }
         var title = genBookTitle.text.trim()
+        var author = genBookAuthor.text.trim()
         var isbn = chkNoIsbnGen.checked ? "" : genBookIsbn.text.trim()
-        var existingBook = findExistingBookCandidate(isbn, title)
+        var existingBook = findExistingBookCandidate(isbn, title, author)
         if (existingBook) {
             var existingTitle = (existingBook.title || "").trim()
             if (title && existingTitle && title.toLowerCase() !== existingTitle.toLowerCase()) {
@@ -511,7 +544,7 @@ Rectangle {
         saveNewBook({
             title: title,
             isbn: isbn,
-            author: genBookAuthor.text.trim(),
+            author: author,
             shelf: genShelfLocation.text.trim(),
             count: count
         })
@@ -527,6 +560,9 @@ Rectangle {
         if (!res.ok) {
             genStatusMessage.text = "✗ เกิดข้อผิดพลาด: " + res.error
             return
+        }
+        if (res.data && res.data.barcodes && typeof window !== "undefined" && window) {
+            window.lastGeneratedBarcodes = res.data.barcodes
         }
         genStatusMessage.text = "✓ เพิ่มเล่มหนังสือ '" + selBook.title + "' และสร้างบาร์โค้ดสำเร็จ " + res.data.barcodes.length + " เล่ม"
         _cachedPreviewBookId = -1
@@ -757,12 +793,19 @@ Rectangle {
                                 objectName: "chkNoIsbnGen"
                                 text: "ไม่มี ISBN (No ISBN)"
                                 font.pixelSize: 12
-                                onCheckedChanged: {
-                                    if (checked)
-                                        genBookIsbn.text = "-"
-                                    else if (genBookIsbn.text === "-")
-                                        genBookIsbn.text = ""
-                                }
+                                    onCheckedChanged: {
+                                        if (checked) {
+                                            genBookIsbn.text = "-"
+                                            barcodeGenScreen.duplicateBook = null
+                                            barcodeGenScreen.duplicateIsbnCount = 0
+                                            barcodeGenScreen._cachedPreviewBookId = -1
+                                            barcodeGenScreen._lastPreviewBookId = -1
+                                            if (genStatusMessage.text.indexOf("⚠️ พบหนังสือ") !== -1) genStatusMessage.text = ""
+                                            barcodeGenScreen.updateGenPreview()
+                                        } else if (genBookIsbn.text === "-") {
+                                            genBookIsbn.text = ""
+                                        }
+                                    }
                             }
 
                             RowLayout {

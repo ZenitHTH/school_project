@@ -3,7 +3,7 @@ owners:
   - wiki/
   - AGENTS.md
   - CLAUDE.md
-last_synced: bff5f4a
+last_synced: 9455b80
 ---
 
 # LLM Wiki Index — School Project (SMTE)
@@ -11,7 +11,7 @@ last_synced: bff5f4a
 Welcome to the internal, persistent knowledge base for the **School Project (SMTE)**.
 This wiki synthesizes all architecture, database schemas, core business logic, UI adapters, shared components, and developer tooling into concise, interlinked pages. Consult these pages first before scanning raw source files.
 
-> **Version**: `1.3.3` (`VERSION`) | **Baseline**: branch `dev`, HEAD `bff5f4a` (fine/billing/payment system removed)
+> **Version**: `1.3.3` (`VERSION`) | **Baseline**: branch `dev`, HEAD `9455b80` (+ Book Registration / Edit / Duplicate-ISBN fixes synced)
 
 ---
 

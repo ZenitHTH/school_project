@@ -12,6 +12,7 @@ Item {
 
     property var rootWindow: null
     property var dialogDuplicateBook: null
+    property int dialogDuplicateCount: 0
     property bool _awaitingDialogIsbnFetch: false
     property string _dialogActiveFetchIsbn: ""
     property string _dialogLastAutofilledIsbn: ""
@@ -26,11 +27,15 @@ Item {
     property alias btnDialogFetchIsbn: btnDialogFetchIsbn
     property alias chkDialogAutoFetchIsbn: chkDialogAutoFetchIsbn
     property alias newBookAuthor: newBookAuthor
+    property alias newBookCategoryCombo: newBookCategoryCombo
+    property alias newBookCategoryModel: newBookCategoryModel
+    property alias newBookShelfLocation: newBookShelfLocation
     property alias newBookBarcodes: newBookBarcodes
     property alias addBookStatusText: addBookStatusText
 
     property alias addCopiesDialog: addCopiesDialog
     property alias addCopiesCountInput: addCopiesCountInput
+    property alias addCopiesStatusText: addCopiesStatusText
     property alias btnSubmitAddCopies: btnSubmitAddCopies
 
     property alias barcodeConfirmDialog: barcodeConfirmDialog
@@ -52,12 +57,24 @@ Item {
     property alias deleteBookConfirmText: deleteBookConfirmText
     property alias btnConfirmDeleteBook: btnConfirmDeleteBook
 
+    function _showBarcodeConfirm(barcodes) {
+        if (!barcodes || barcodes.length === 0) return
+        barcodeConfirmModel.clear()
+        if (rootWindow) rootWindow.lastGeneratedBarcodes = barcodes
+        for (var i = 0; i < barcodes.length; i++) {
+            barcodeConfirmModel.append({ "barcode": barcodes[i] })
+        }
+        pdfExportStatusText.text = ""
+        barcodeConfirmDialog.open()
+    }
+
     function openAddCopiesDialog(bookId, title) {
         if (rootWindow) {
             rootWindow.selectedBookId = bookId
             rootWindow.selectedBookTitle = title
         }
         addCopiesCountInput.text = "1"
+        addCopiesStatusText.text = ""
         addCopiesDialog.isSubmitting = false
         addCopiesDialog.open()
     }
@@ -66,8 +83,9 @@ Item {
         editBookDialog.targetBookId = bookId
         editBookTitleInput.text = title
         editBookAuthorInput.text = author
-        editBookIsbnInput.text = isbn
-        editBookDialog.chkNoIsbnEdit.checked = (isbn === "")
+        var hasIsbn = !!(isbn && String(isbn).replace(/[-\s]/g, "") !== "")
+        editBookDialog.chkNoIsbnEdit.checked = !hasIsbn
+        editBookIsbnInput.text = hasIsbn ? isbn : "-"
         editBookShelfInput.text = shelf
         editBookStatusText.text = ""
         var copies = (typeof totalCopies === "number" && totalCopies > 0) ? totalCopies : (parseInt(totalCopies) || 1)
@@ -93,13 +111,20 @@ Item {
             editBookStatusText.text = "✗ กรุณาระบุชื่อหนังสือ"
             return
         }
+        var rawCopies = editBookCopiesInput.text.trim()
+        if (!/^\d+$/.test(rawCopies) || parseInt(rawCopies, 10) < 1) {
+            editBookStatusText.text = "✗ จำนวนเล่มต้องมีอย่างน้อย 1 เล่ม"
+            return
+        }
+        var newTotal = parseInt(rawCopies, 10)
         var catId = ""
         if (editBookCategoryCombo.currentIndex > 0) {
             catId = editBookCategoryModel.get(editBookCategoryCombo.currentIndex).category_id.toString()
         }
-        var res = JSON.parse(librarianAdmin.updateBook(
+        var res = JSON.parse(librarianAdmin.updateBookAndCopies(
             editBookDialog.targetBookId,
             title,
+            newTotal,
             editBookDialog.chkNoIsbnEdit.checked ? "" : editBookIsbnInput.text.trim(),
             editBookAuthorInput.text.trim(),
             catId,
@@ -110,16 +135,10 @@ Item {
             return
         }
 
-        var newTotal = parseInt(editBookCopiesInput.text) || editBookDialog.currentTotalCopies
-        if (newTotal !== editBookDialog.currentTotalCopies) {
-            var copyRes = JSON.parse(librarianAdmin.adjustBookCopies(editBookDialog.targetBookId, newTotal))
-            if (!copyRes.ok) {
-                editBookStatusText.text = "✗ " + (copyRes.error || "ปรับปรุงจำนวนเล่มไม่สำเร็จ")
-                return
-            }
-        }
-
         editBookDialog.close()
+        if (res.data && res.data.barcodes && res.data.barcodes.length > 0) {
+            _showBarcodeConfirm(res.data.barcodes)
+        }
         if (rootWindow) {
             rootWindow.searchBooks()
             rootWindow.loadBooksForExistingSelector()
@@ -162,15 +181,22 @@ Item {
     function checkDialogIsbnDuplicate(rawIsbn) {
         if (!rawIsbn || !rawIsbn.trim() || !root.isArabicIsbn(rawIsbn)) {
             dialogDuplicateBook = null
+            dialogDuplicateCount = 0
             if (addBookStatusText.text.indexOf("⚠️") !== -1) addBookStatusText.text = ""
             return
         }
         var res = AdapterHelper.safeParseJson(librarianAdmin.checkBookByIsbn(rawIsbn.trim()), null, "BookActionDialogs.checkDialogIsbnDuplicate")
-        if (res && res.ok && res.exists && res.book) {
+        if (res && res.ok && res.exists && res.duplicate_count > 1) {
+            dialogDuplicateBook = null
+            dialogDuplicateCount = res.duplicate_count
+            addBookStatusText.text = "⚠️ พบหนังสือ ISBN นี้ซ้ำในระบบ " + res.duplicate_count + " รายการ — กรุณาใช้ปุ่ม '+ เพิ่มเล่ม' จากรายการหนังสือเดิมโดยตรง"
+        } else if (res && res.ok && res.exists && res.book) {
             dialogDuplicateBook = res.book
+            dialogDuplicateCount = 1
             addBookStatusText.text = "⚠️ หนังสือนี้มีอยู่ในระบบแล้ว: '" + res.book.title + "'"
         } else {
             dialogDuplicateBook = null
+            dialogDuplicateCount = 0
             if (addBookStatusText.text.indexOf("⚠️") !== -1) addBookStatusText.text = ""
         }
     }
@@ -299,14 +325,25 @@ Item {
             root._dialogAuthorAutofilled = false
             btnDialogFetchIsbn.enabled = true
             dialogDuplicateBook = null
+            dialogDuplicateCount = 0
             addBookStatusText.text = ""
             root._dialogApplyingAutofill = true
             newBookTitle.text = ""
             newBookAuthor.text = ""
             newBookIsbn.text = ""
             root._dialogApplyingAutofill = false
+            newBookShelfLocation.text = ""
             newBookBarcodes.text = "1"
             chkNoIsbn.checked = false
+            newBookCategoryModel.clear()
+            newBookCategoryModel.append({ "category_id": 0, "name": "-- ไม่ระบุหมวดหมู่ --" })
+            if (typeof librarianAdmin !== "undefined" && librarianAdmin) {
+                var dlgCats = AdapterHelper.safeParseJson(librarianAdmin.getCategories(), [], "BookActionDialogs.addBookDialog.onAboutToShow")
+                for (var c = 0; c < dlgCats.length; c++) {
+                    newBookCategoryModel.append(dlgCats[c])
+                }
+            }
+            newBookCategoryCombo.currentIndex = 0
         }
 
         ColumnLayout {
@@ -365,8 +402,12 @@ Item {
                         }
                         if (clean.length >= 10) {
                             root.checkDialogIsbnDuplicate(text)
-                        } else if (clean.length < 10 && addBookStatusText.text.indexOf("⚠️") !== -1) {
-                            addBookStatusText.text = ""
+                        } else {
+                            root.dialogDuplicateBook = null
+                            root.dialogDuplicateCount = 0
+                            if (addBookStatusText.text.indexOf("⚠️") !== -1) {
+                                addBookStatusText.text = ""
+                            }
                         }
                         if (chkDialogAutoFetchIsbn.checked && clean.length === 13) {
                             dialogIsbnAutoFetchTimer.restart()
@@ -387,10 +428,14 @@ Item {
                     text: "ไม่มี ISBN (No ISBN)"
                     font.pixelSize: 12
                     onCheckedChanged: {
-                        if (checked)
+                        if (checked) {
                             newBookIsbn.text = "-"
-                        else if (newBookIsbn.text === "-")
+                            root.dialogDuplicateBook = null
+                            root.dialogDuplicateCount = 0
+                            if (addBookStatusText.text.indexOf("⚠️") !== -1) addBookStatusText.text = ""
+                        } else if (newBookIsbn.text === "-") {
                             newBookIsbn.text = ""
+                        }
                     }
                 }
             }
@@ -410,6 +455,23 @@ Item {
                     if (!root._dialogApplyingAutofill) {
                         root._dialogAuthorAutofilled = false
                     }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                StyledComboBox {
+                    id: newBookCategoryCombo
+                    objectName: "newBookCategoryCombo"
+                    Layout.fillWidth: true
+                    textRole: "name"
+                    model: ListModel { id: newBookCategoryModel; objectName: "newBookCategoryModel" }
+                }
+                StyledTextInput {
+                    id: newBookShelfLocation
+                    objectName: "newBookShelfLocation"
+                    placeholderText: "ตำแหน่งชั้นวาง (เช่น A-01)"
+                    Layout.fillWidth: true
                 }
             }
             StyledTextInput {
@@ -444,24 +506,80 @@ Item {
         }
 
         onAccepted: {
-            if (!newBookTitle.text.trim()) return
-            var res = JSON.parse(librarianAdmin.addBook(newBookTitle.text, chkNoIsbn.checked ? "" : newBookIsbn.text, newBookAuthor.text, "", "", "", newBookBarcodes.text))
+            var title = newBookTitle.text.trim()
+            if (dialogDuplicateCount > 1) {
+                addBookStatusText.text = "✗ พบหนังสือ ISBN นี้ซ้ำในระบบ " + dialogDuplicateCount + " รายการ — กรุณาใช้ปุ่ม '+ เพิ่มเล่ม' จากรายการหนังสือเดิมโดยตรง"
+                root._preserveOnReopen = true
+                addBookDialog.open()
+                return
+            }
+            if (dialogDuplicateBook) {
+                var dupTitle = (dialogDuplicateBook.title || "").trim()
+                if (title && dupTitle && title.toLowerCase() !== dupTitle.toLowerCase()) {
+                    addBookStatusText.text = "✗ Active book with this ISBN already exists (ชื่อไม่ตรงกับ '" + dupTitle + "')"
+                    root._preserveOnReopen = true
+                    addBookDialog.open()
+                    return
+                }
+                var copyRes = JSON.parse(librarianAdmin.addCopies(dialogDuplicateBook.book_id, newBookBarcodes.text))
+                if (copyRes.ok) {
+                    if (copyRes.data && copyRes.data.barcodes && copyRes.data.barcodes.length > 0) {
+                        _showBarcodeConfirm(copyRes.data.barcodes)
+                    }
+                    root._dialogApplyingAutofill = true
+                    newBookTitle.text = ""
+                    newBookAuthor.text = ""
+                    newBookIsbn.text = ""
+                    root._dialogApplyingAutofill = false
+                    newBookShelfLocation.text = ""
+                    newBookCategoryCombo.currentIndex = 0
+                    newBookBarcodes.text = "1"
+                    addBookStatusText.text = ""
+                    dialogDuplicateBook = null
+                    dialogDuplicateCount = 0
+                    if (rootWindow) {
+                        rootWindow.searchBooks()
+                        rootWindow.loadBooksForExistingSelector()
+                        if (rootWindow._printableBooksLoaded && typeof rootWindow.loadPrintableBooks === "function") {
+                            rootWindow.loadPrintableBooks("")
+                        }
+                    }
+                } else {
+                    addBookStatusText.text = "✗ " + (copyRes.error || "เพิ่มเล่มหนังสือไม่สำเร็จ")
+                    root._preserveOnReopen = true
+                    addBookDialog.open()
+                }
+                return
+            }
+            if (!title) return
+            var catId = ""
+            if (newBookCategoryCombo.currentIndex > 0 && newBookCategoryCombo.currentIndex < newBookCategoryModel.count) {
+                catId = newBookCategoryModel.get(newBookCategoryCombo.currentIndex).category_id.toString()
+            }
+            var res = JSON.parse(librarianAdmin.addBook(
+                newBookTitle.text,
+                chkNoIsbn.checked ? "" : newBookIsbn.text,
+                newBookAuthor.text,
+                "",
+                catId,
+                newBookShelfLocation.text.trim(),
+                newBookBarcodes.text
+            ))
             if (res.ok) {
                 if (res.data && res.data.barcodes && res.data.barcodes.length > 0) {
-                    barcodeConfirmModel.clear()
-                    if (rootWindow) rootWindow.lastGeneratedBarcodes = res.data.barcodes
-                    for (var i = 0; i < res.data.barcodes.length; i++) {
-                        barcodeConfirmModel.append({ "barcode": res.data.barcodes[i] })
-                    }
-                    pdfExportStatusText.text = ""
-                    barcodeConfirmDialog.open()
+                    _showBarcodeConfirm(res.data.barcodes)
                 }
+                root._dialogApplyingAutofill = true
                 newBookTitle.text = ""
                 newBookAuthor.text = ""
                 newBookIsbn.text = ""
+                root._dialogApplyingAutofill = false
+                newBookShelfLocation.text = ""
+                newBookCategoryCombo.currentIndex = 0
                 newBookBarcodes.text = "1"
                 addBookStatusText.text = ""
                 dialogDuplicateBook = null
+                dialogDuplicateCount = 0
                 if (rootWindow) {
                     rootWindow.searchBooks()
                     rootWindow.loadBooksForExistingSelector()
@@ -489,6 +607,7 @@ Item {
 
         onAboutToShow: {
             isSubmitting = false
+            addCopiesStatusText.text = ""
         }
 
         function executeAddCopies() {
@@ -496,6 +615,7 @@ Item {
                 return
             }
             isSubmitting = true
+            addCopiesStatusText.text = ""
             var succeeded = false
             try {
                 var raw = addCopiesCountInput.text.trim() || "1"
@@ -504,15 +624,11 @@ Item {
                 if (res.ok && res.data && res.data.barcodes && res.data.barcodes.length > 0) {
                     succeeded = true
                     addCopiesDialog.close()
-                    barcodeConfirmModel.clear()
-                    if (rootWindow) rootWindow.lastGeneratedBarcodes = res.data.barcodes
-                    for (var i = 0; i < res.data.barcodes.length; i++) {
-                        barcodeConfirmModel.append({ "barcode": res.data.barcodes[i] })
-                    }
-                    pdfExportStatusText.text = ""
-                    barcodeConfirmDialog.open()
+                    _showBarcodeConfirm(res.data.barcodes)
+                } else {
+                    addCopiesStatusText.text = "✗ " + (res.error || "เพิ่มเล่มหนังสือไม่สำเร็จ")
                 }
-                if (rootWindow) {
+                if (succeeded && rootWindow) {
                     rootWindow.searchBooks()
                     rootWindow.loadBooksForExistingSelector()
                     if (rootWindow._printableBooksLoaded && typeof rootWindow.loadPrintableBooks === "function") {
@@ -564,6 +680,16 @@ Item {
                         addCopiesCountInput.text = c.toString()
                     }
                 }
+            }
+
+            Text {
+                id: addCopiesStatusText
+                objectName: "addCopiesStatusText"
+                visible: text !== ""
+                color: "#dc2626"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
             }
 
             RowLayout {

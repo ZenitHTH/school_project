@@ -272,3 +272,137 @@ def test_async_isbn_drops_stale_response_and_emits_latest_with_isbn(lib_ui, monk
     assert emitted[0]["data"]["title"] == "หนังสือใหม่ B"
 
 
+def test_add_book_dialog_duplicate_same_title_adds_copies_and_opens_barcode_confirm(lib_ui):
+    window = lib_ui["window"]
+    conn = lib_ui["conn"]
+    dialog = find_child(window, "addBookDialog")
+    confirm_dlg = find_child(window, "barcodeConfirmDialog")
+
+    dialog.open()
+    process_events(lib_ui["app"])
+    find_child(window, "newBookIsbn").setProperty("text", "978-616-01-0001-1")
+    process_events(lib_ui["app"])
+    find_child(window, "newBookTitle").setProperty("text", "ฟิสิกส์พื้นฐาน")
+    find_child(window, "newBookBarcodes").setProperty("text", "2")
+    dialog.accept()
+    process_events(lib_ui["app"])
+
+    assert confirm_dlg.property("visible") is True
+    last_bcs = window.property("lastGeneratedBarcodes")
+    last_bcs = last_bcs.toVariant() if hasattr(last_bcs, "toVariant") else last_bcs
+    assert len(last_bcs) == 2
+    assert conn.execute("SELECT COUNT(*) FROM book_copies").fetchone()[0] == 4
+    confirm_dlg.close()
+    process_events(lib_ui["app"])
+
+
+def test_add_book_dialog_category_and_shelf_saved(lib_ui):
+    window = lib_ui["window"]
+    conn = lib_ui["conn"]
+    conn.execute("INSERT INTO categories (name) VALUES ('วิทยาศาสตร์')")
+    conn.commit()
+    cat_id = conn.execute("SELECT category_id FROM categories WHERE name = 'วิทยาศาสตร์'").fetchone()[0]
+
+    dialog = find_child(window, "addBookDialog")
+    dialog.open()
+    process_events(lib_ui["app"])
+    cat_combo = find_child(window, "newBookCategoryCombo")
+    cat_combo.setProperty("currentIndex", 1)
+    find_child(window, "newBookTitle").setProperty("text", "ดาราศาสตร์เบื้องต้น")
+    find_child(window, "newBookShelfLocation").setProperty("text", "A-1")
+    find_child(window, "newBookBarcodes").setProperty("text", "1")
+    dialog.accept()
+    process_events(lib_ui["app"])
+
+    row = conn.execute(
+        "SELECT category_id, shelf_location FROM books WHERE title = 'ดาราศาสตร์เบื้องต้น'"
+    ).fetchone()
+    assert row is not None and row[0] == cat_id and row[1] == "A-1"
+
+
+def test_chk_no_isbn_clears_stale_duplicate_book_state(lib_ui):
+    window = lib_ui["window"]
+    conn = lib_ui["conn"]
+
+    # 1. BookRegistrationView
+    find_child(window, "navBtnGenerator").clicked.emit()
+    process_events(lib_ui["app"])
+    find_child(window, "genBookIsbn").setProperty("text", "978-616-01-0001-1")
+    process_events(lib_ui["app"])
+    assert "⚠️ พบหนังสือเดิมในระบบ" in find_child(window, "genStatusMessage").property("text")
+
+    find_child(window, "chkNoIsbnGen").setProperty("checked", True)
+    process_events(lib_ui["app"])
+    assert "⚠️" not in find_child(window, "genStatusMessage").property("text")
+    find_child(window, "genBookTitle").setProperty("text", "คู่มือไม่มีISBN")
+    find_child(window, "btnExecuteGenerate").clicked.emit()
+    process_events(lib_ui["app"])
+    row = conn.execute("SELECT isbn FROM books WHERE title = 'คู่มือไม่มีISBN'").fetchone()
+    assert row is not None and row[0] is None
+
+    # 2. addBookDialog
+    dlg = find_child(window, "addBookDialog")
+    dlg.open()
+    process_events(lib_ui["app"])
+    find_child(window, "newBookIsbn").setProperty("text", "978-616-01-0001-1")
+    process_events(lib_ui["app"])
+    assert "⚠️" in find_child(window, "addBookStatusText").property("text")
+
+    find_child(window, "chkNoIsbnAdd").setProperty("checked", True)
+    process_events(lib_ui["app"])
+    assert "⚠️" not in find_child(window, "addBookStatusText").property("text")
+    find_child(window, "newBookTitle").setProperty("text", "สมุดไม่มีISBN")
+    dlg.accept()
+    process_events(lib_ui["app"])
+    row2 = conn.execute("SELECT isbn FROM books WHERE title = 'สมุดไม่มีISBN'").fetchone()
+    assert row2 is not None and row2[0] is None
+
+
+def test_no_isbn_same_title_different_author_does_not_merge(lib_ui):
+    window = lib_ui["window"]
+    conn = lib_ui["conn"]
+    find_child(window, "navBtnGenerator").clicked.emit()
+    process_events(lib_ui["app"])
+
+    for author in ("อ.สมชาย", "อ.สมหญิง"):
+        find_child(window, "chkNoIsbnGen").setProperty("checked", True)
+        find_child(window, "genBookTitle").setProperty("text", "รวมโจทย์คณิต")
+        find_child(window, "genBookAuthor").setProperty("text", author)
+        find_child(window, "genCopyCountInput").setProperty("text", "1")
+        find_child(window, "btnExecuteGenerate").clicked.emit()
+        process_events(lib_ui["app"])
+
+    count = conn.execute("SELECT COUNT(*) FROM books WHERE title = 'รวมโจทย์คณิต'").fetchone()[0]
+    assert count == 2
+
+
+def test_legacy_duplicate_active_isbn_warns_and_blocks_blind_merge(lib_ui):
+    import json
+
+    window = lib_ui["window"]
+    conn = lib_ui["conn"]
+    adapter = lib_ui["adapter"]
+    isbn = "9786160009998"
+    conn.execute("INSERT INTO books (title, author, isbn, active) VALUES ('เล่มแรก', 'อ.ก', ?, 1)", (isbn,))
+    conn.execute("INSERT INTO books (title, author, isbn, active) VALUES ('เล่มสอง', 'อ.ข', ?, 1)", (isbn,))
+    conn.commit()
+
+    check = json.loads(adapter.checkBookByIsbn(isbn))
+    assert check["ok"] is True and check["exists"] is True
+    assert check["duplicate_count"] == 2
+    assert len(check["matches"]) == 2
+
+    find_child(window, "navBtnGenerator").clicked.emit()
+    process_events(lib_ui["app"])
+    find_child(window, "genBookIsbn").setProperty("text", isbn)
+    process_events(lib_ui["app"])
+    assert "ซ้ำในระบบ 2 รายการ" in find_child(window, "genStatusMessage").property("text")
+
+    find_child(window, "genBookTitle").setProperty("text", "เล่มสอง")
+    find_child(window, "btnExecuteGenerate").clicked.emit()
+    process_events(lib_ui["app"])
+    assert "✗" in find_child(window, "genStatusMessage").property("text")
+    assert "ซ้ำในระบบ 2 รายการ" in find_child(window, "genStatusMessage").property("text")
+
+
+
