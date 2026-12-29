@@ -2,13 +2,18 @@
 owners:
   - wiki/log.md
   - wiki/logs/archive-2026.md
-last_synced: 9455b80
+last_synced: 3067d95
 ---
 
 # Wiki Revision Log
 
 Recent architectural updates, refactorings, and knowledge ingestions are tracked here.
 Older entries (2026-10-01 through 2026-12-03, commit `b260b0c`) are preserved verbatim in [[wiki/logs/archive-2026|2026 Archive]].
+
+## [2026-12-29] fix | Close Final xfail — Block `book_transfer` `replace` With Any History (`640 passed`)
+- **`core/library/services/book_transfer_service.py`**: Tightened `_check_replace_blockers` to reject `replace` whenever **any** `loans` or `reservations` row exists (returned/fulfilled/cancelled included), guiding users to `merge` mode to preserve history.
+- **`tests/test_book_transfer_service.py`**: Removed the last `@pytest.mark.xfail(strict=True)` (28/28 closed); updated `test_books_replace_blocked_with_active_loans` and replaced `test_books_replace_preserves_returned_loans` with `test_books_replace_preserves_returned_loans_and_reservations`.
+- **Verification**: Full suite **`.venv/bin/pytest tests/ -q --tb=short -rx`** → **`640 passed in 68.50s`** (`0 failed`, `0 errors`, `0 xfailed`).
 
 ## [2026-12-28] fix | Book Registration, EditBookDialog & Duplicate-ISBN Hardening (`639 passed, 1 xfailed`)
 - **Wave A (`data-shared`)**: `book_repo._normalize_isbn` returns `None` for sentinel hyphens (`"-"`, `"---"`, `" - "`), `_validate_new_isbn` never stores `"-"`, added `list_active_books_by_isbn` (`available_copies`, `ORDER BY book_id DESC`), and extracted transaction-free `update_book_in_tx`, `add_copies_in_tx`, `remove_excess_copies_in_tx` helpers (`__all__` re-exported).

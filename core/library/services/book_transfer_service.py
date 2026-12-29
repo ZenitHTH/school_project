@@ -106,13 +106,13 @@ def _load_import_bundle(input_path: str) -> Result[tuple[str, dict[str, list[dic
 
 def _check_replace_blockers(conn: sqlite3.Connection) -> Optional[str]:
     checks = (
-        ("SELECT COUNT(*) FROM loans WHERE status IN ('active', 'overdue')", "active loan(s)"),
-        ("SELECT COUNT(*) FROM reservations WHERE status IN ('waiting', 'ready')", "active reservation(s)"),
+        ("SELECT COUNT(*) FROM loans", "loan history record(s)"),
+        ("SELECT COUNT(*) FROM reservations", "reservation history record(s)"),
     )
     for sql, label in checks:
         count = conn.execute(sql).fetchone()[0]
         if count > 0:
-            return f"Cannot replace while {count} {label} exist"
+            return f"Cannot replace while {count} {label} exist (use merge mode to preserve history)"
     return None
 
 

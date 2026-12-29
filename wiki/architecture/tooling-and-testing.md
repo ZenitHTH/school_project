@@ -73,8 +73,7 @@ last_synced: 9455b80
 - **`README.md`**, **`AGENTS.md`**, **`CLAUDE.md`**: repo entrypoints and AI agent invariants.
 
 ## Known Caveats / Code Drift
-- **Strict `xfail` Bug Checklist (1 deferred remaining after Book Registration / Edit Flow Fixes, baseline `639 passed, 1 xfailed in 70.35s`)**:
-  - *Deferred (1)*: `book_transfer_service.py` `replace` wiping returned loans — deferred policy decision (`tests/test_book_transfer_service.py::test_books_replace_preserves_returned_loans`).
+- **Strict `xfail` Bug Checklist**: **All 28/28 closed** (baseline **`640 passed in 68.50s`**, `0 xfailed`). `book_transfer_service.py` `replace` now blocks whenever any `loans` or `reservations` history exists (`tests/test_book_transfer_service.py::test_books_replace_preserves_returned_loans_and_reservations`).
 - `scripts/seed_demo.py` does not accept a DB path or persist data (only writes to `:memory:`).
 - `scripts/capture_ui.py` has zero references to the renamed view filenames (`BookRegistrationView.qml` / `BarcodePrintStudioView.qml`), though it directly invokes Librarian QML method names and stack indices; verify against `apps/librarian_management_app/qml/Main.qml` if run after UI refactors.
 - `tests/test_ui_librarian.py` and `test_ui_student_modernization.py` require `QQmlComponent` standalone instantiation for Repeater/ListView delegate geometry checks under this PySide6 build.

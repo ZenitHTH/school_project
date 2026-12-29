@@ -103,7 +103,7 @@ Orchestrates checksummed `.sqlite` and `.xlsx` export, non-mutating diff preview
   - Loads `.sqlite`/`.db` (`read_sqlite_bundle(expected_domain="books")`) or `.xlsx` (`read_xlsx_bundle`).
   - `_book_match_key` matches by `("isbn_title", (norm_isbn, _norm_text(title)))` when `norm_isbn` is non-empty, else `("title_author", (_norm_text(title), _norm_text(author)))`, keeping distinct titles sharing an ISBN separate.
   - `_compute_preview` tracks `seen_keys` in both `merge` (seeded from `local_books`) and `replace` (seeded empty) so intra-bundle duplicates count as `updated_books` and `preview.new_books == apply.added_books`.
-  - In `replace` mode: checks `_check_replace_blockers` (active/overdue `loans`, `waiting`/`ready` `reservations`).
+  - In `replace` mode: checks `_check_replace_blockers` (blocks whenever **any** `loans` or `reservations` history row exists, directing users to `merge` mode to preserve history).
 - **`apply_books_import(conn, input_path, mode="merge", db_path="", actor="ADMIN")`**:
   - Runs `_check_replace_blockers` if `replace`, then creates a pre-import backup (`create_pre_import_backup`) when file-backed.
   - Inside `with conn:`: if `replace`, runs a guarded `DELETE FROM fines` (only if the legacy `fines` table exists in `sqlite_master`) before deleting `loans`, `reservations`, `book_copy_status_log`, `book_copies`, `books`, `categories`; then runs `_resolve_categories`, `_upsert_books` (tracking `(book_id, active)` per key and preserving `active=1` via `merged_active = 1 if (existing_active == 1 or incoming_active == 1) else 0` so `active=0` never disables an active book), and `_upsert_copies` (coerces imported `on_loan` copies to `available`, never overwrites local `on_loan` copies, recomputes `books.total_copies`), and logs `library.import_<mode>` via `record_activity`.
@@ -114,7 +114,7 @@ Orchestrates checksummed `.sqlite` and `.xlsx` export, non-mutating diff preview
 ## 6. Known Caveats / Code Drift
 
 - **`Result` API Split**: `catalog_service.py`, `loan_service.py`, and `reservation_service.py` construct/inspect results via `Result.success`/`Result.fail` (`.ok`/`.data`), whereas `book_transfer_service.py`, `isbn_service.py`, and `chulabook_service.py` use `Ok`/`Err` (`.is_err()`/`.unwrap()`). See [[wiki/architecture/result-type|Result Type]].
-- **Circulation Tables Not Re-Imported**: Even if exported with `include_circulation=True`, `apply_books_import` only resolves/upserts `categories`, `books`, and `book_copies` — `loans`, `reservations`, and `book_copy_status_log` are never inserted during import (and are wiped in `replace` mode when no blockers exist).
+- **Circulation Tables Not Re-Imported**: Even if exported with `include_circulation=True`, `apply_books_import` only resolves/upserts `categories`, `books`, and `book_copies` — `loans`, `reservations`, and `book_copy_status_log` are never inserted during import (`replace` mode is now blocked whenever any `loans` or `reservations` row exists).
 - **`ReservationService` Has Zero QML Slots**: `LibrarianAdminAdapter` instantiates `self.res_svc = ReservationService(conn)`, but exposes no `@Slot` methods to create, cancel, or list reservations from QML. See [[wiki/apps/librarian-management-app|Librarian Management App]].
 - **No Per-Copy `shelf_location` Column (Deferred)**: `book_copies` has no `shelf_location` column (shelf location lives at the `books` title level only). For copies shelved across multiple locations, use title-level free text (e.g., `"A-1, A-2"`).
 

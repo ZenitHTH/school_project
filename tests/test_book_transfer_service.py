@@ -101,8 +101,16 @@ def test_books_replace_blocked_with_active_loans(tmp_path):
     assert res.is_err()
     assert "loan" in (res.error or "").lower()
 
-    # Once loan is returned, replace succeeds with backup
+    # Returned loan history still blocks replace; use merge mode to preserve history
     conn.execute("UPDATE loans SET status = 'returned', returned_at = '2026-11-16T00:00:00Z' WHERE loan_id = 1")
+    conn.commit()
+    res_hist = apply_books_import(conn, str(empty_bundle), mode="replace", db_path=str(db_file), actor="TEST")
+    assert res_hist.is_err()
+    assert "loan" in (res_hist.error or "").lower()
+    assert conn.execute("SELECT COUNT(*) FROM loans").fetchone()[0] == 1
+
+    # Once no loan/reservation history exists, replace succeeds with backup
+    conn.execute("DELETE FROM loans")
     conn.commit()
     res_ok = apply_books_import(conn, str(empty_bundle), mode="replace", db_path=str(db_file), actor="TEST")
     assert res_ok.is_ok(), res_ok.error
@@ -113,8 +121,7 @@ def test_books_replace_blocked_with_active_loans(tmp_path):
     conn.close()
 
 
-@pytest.mark.xfail(strict=True, reason="Pending decision/fix: replace wipes returned loans")
-def test_books_replace_preserves_returned_loans(tmp_path):
+def test_books_replace_preserves_returned_loans_and_reservations(tmp_path):
     db_file = tmp_path / "hist.sqlite"
     conn = get_connection(str(db_file), pin="123456")
     empty_conn = get_connection(str(tmp_path / "empty_hist.sqlite"), pin="123456")
@@ -132,9 +139,21 @@ def test_books_replace_preserves_returned_loans(tmp_path):
         empty_bundle = tmp_path / "empty_hist_bundle.sqlite"
         assert export_books_db(empty_conn, str(empty_bundle), fmt="sqlite").is_ok()
 
-        res_ok = apply_books_import(conn, str(empty_bundle), mode="replace", db_path=str(db_file), actor="TEST")
-        assert res_ok.is_ok(), res_ok.error
+        res_loan = apply_books_import(conn, str(empty_bundle), mode="replace", db_path=str(db_file), actor="TEST")
+        assert res_loan.is_err()
         assert conn.execute("SELECT COUNT(*) FROM loans WHERE status = 'returned'").fetchone()[0] == 1
+
+        # Reservation history alone also blocks replace
+        conn.execute("DELETE FROM loans")
+        conn.execute(
+            "INSERT INTO reservations (book_id, student_id, reserved_at, status) "
+            "VALUES (1, 1001, '2026-11-01T00:00:00Z', 'fulfilled')"
+        )
+        conn.commit()
+        res_resv = apply_books_import(conn, str(empty_bundle), mode="replace", db_path=str(db_file), actor="TEST")
+        assert res_resv.is_err()
+        assert "reservation" in (res_resv.error or "").lower()
+        assert conn.execute("SELECT COUNT(*) FROM reservations").fetchone()[0] == 1
     finally:
         empty_conn.close()
         conn.close()
